@@ -82,6 +82,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -170,21 +171,27 @@ public class NioHttpServer implements Closeable, AutoCloseable {
     /**
      * https only: enabled cipher suites in the server preference order, empty = JDK default ( AES_256_GCM first ).
      * AES_128_GCM first: ~12% faster than AES_256_GCM with AES-NI, CHACHA20 is ~7x slower on x86 ( fallback for clients without AES-NI ).
-     * TLSv1.2: ECDHE + AEAD only.
+     * TLSv1.2: ECDHE only ( no slow DHE ), AEAD first, ECDHE + CBC last for the legacy clients ( never chosen if the client has AEAD ).
+     * Only the JDK enabled suites are allowed ( jdk.tls.disabledAlgorithms excludes TLS_RSA_* etc. ).
      * Runtime change: {@link #setSslCipherSuites(List)}, new connections only
      */
     public volatile List<String> sslCipherSuites = List.of(
         "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256",
         "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
         "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256" );
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA", "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA" );
     /**
      * https only: key exchange named groups, empty = JDK default ( X25519MLKEM768 first ).
      * The post-quantum hybrid X25519MLKEM768 is disabled by default: the server takes it whenever the client sends its key share
-     * ( regardless of the server order ), ~+100us of server CPU per handshake. To enable: [X25519MLKEM768, x25519, secp256r1, secp384r1].
+     * ( regardless of the server order ), ~+100us of server CPU per handshake. To enable: [X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1].
+     * TLSv1.2 uses the groups for the ECDSA certificate curve too: a secp521r1 certificate needs secp521r1 here.
      * Runtime change: {@link #setSslNamedGroups(List)}, new connections only
      */
-    public volatile List<String> sslNamedGroups = List.of( "x25519", "secp256r1", "secp384r1" );
+    public volatile List<String> sslNamedGroups = List.of( "x25519", "secp256r1", "secp384r1", "secp521r1" );
     public int workerThreads = -1; // default = Runtime.getRuntime().availableProcessors() * 8
     public long maxEntitySize = -1; // default = unlimited
     public int maxParameters = -1; // default = 1000
@@ -228,10 +235,13 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      * the parameters applied to every new SSLEngine, rebuilt by start() and the ssl* setters
      */
     private volatile SslSettings sslSettings = SslSettings.JDK_DEFAULT;
+    private final Object sslSettingsLock = new Object();
     /**
-     * SHA-256 of the loaded keystore: refreshCertificates keeps the SSLContext ( session cache, session ticket keys ) if unchanged
+     * SHA-256 of the loaded keystore: refreshCertificates keeps the SSLContext ( session cache, session ticket keys ) if unchanged.
+     * Under refreshCertificatesLock ( after the constructor )
      */
     private byte[] keyStoreDigest;
+    private final Object refreshCertificatesLock = new Object();
 
     public NioHttpServer( DefaultPort defaultPort ) {
         this.defaultPort = defaultPort;
@@ -328,6 +338,14 @@ public class NioHttpServer implements Closeable, AutoCloseable {
     public void start() {
         long time = System.currentTimeMillis();
 
+        if( isHttpsEnabled() ) {
+            // before any resource is created: invalid settings must not leave the xnio worker running
+            synchronized( sslSettingsLock ) {
+                sslSettings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
+                log.info( "tls: {}", sslSettings );
+            }
+        }
+
         pathHandler.computeIfAbsent( defaultPort.httpPort, p -> new PathHandler( pathHandlerCacheSize ) );
         if( isHttpsEnabled() ) {
             pathHandler.computeIfAbsent( defaultPort.httpsPort, p -> new PathHandler( pathHandlerCacheSize ) );
@@ -354,8 +372,6 @@ public class NioHttpServer implements Closeable, AutoCloseable {
         builder.setWorker( xnioWorker );
 
         if( isHttpsEnabled() ) {
-            sslSettings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
-            log.info( "tls: {}", sslSettings );
             registerSslHandshakeMetrics();
             synchronized( sslHandshakeLock ) {
                 if( sslHandshakeOffload ) sslHandshakeExecutor = newSslHandshakeExecutor();
@@ -592,31 +608,44 @@ public class NioHttpServer implements Closeable, AutoCloseable {
     /**
      * runtime change: new connections only, the SSLContext ( session cache ) is kept
      */
-    public synchronized void setSslProtocols( List<String> sslProtocols ) {
-        SslSettings settings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
-        log.info( "sslProtocols {} -> {}", this.sslProtocols, sslProtocols );
-        this.sslProtocols = sslProtocols;
-        this.sslSettings = settings;
+    public void setSslProtocols( List<String> sslProtocols ) {
+        List<String> value = copyOf( sslProtocols );
+        synchronized( sslSettingsLock ) {
+            SslSettings settings = SslSettings.of( value, sslCipherSuites, sslNamedGroups );
+            log.info( "sslProtocols {} -> {}", this.sslProtocols, value );
+            this.sslProtocols = value;
+            this.sslSettings = settings;
+        }
     }
 
     /**
      * runtime change: new connections only, the SSLContext ( session cache ) is kept
      */
-    public synchronized void setSslCipherSuites( List<String> sslCipherSuites ) {
-        SslSettings settings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
-        log.info( "sslCipherSuites {} -> {}", this.sslCipherSuites, sslCipherSuites );
-        this.sslCipherSuites = sslCipherSuites;
-        this.sslSettings = settings;
+    public void setSslCipherSuites( List<String> sslCipherSuites ) {
+        List<String> value = copyOf( sslCipherSuites );
+        synchronized( sslSettingsLock ) {
+            SslSettings settings = SslSettings.of( sslProtocols, value, sslNamedGroups );
+            log.info( "sslCipherSuites {} -> {}", this.sslCipherSuites, value );
+            this.sslCipherSuites = value;
+            this.sslSettings = settings;
+        }
     }
 
     /**
      * runtime change: new connections only, the SSLContext ( session cache ) is kept
      */
-    public synchronized void setSslNamedGroups( List<String> sslNamedGroups ) {
-        SslSettings settings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
-        log.info( "sslNamedGroups {} -> {}", this.sslNamedGroups, sslNamedGroups );
-        this.sslNamedGroups = sslNamedGroups;
-        this.sslSettings = settings;
+    public void setSslNamedGroups( List<String> sslNamedGroups ) {
+        List<String> value = copyOf( sslNamedGroups );
+        synchronized( sslSettingsLock ) {
+            SslSettings settings = SslSettings.of( sslProtocols, sslCipherSuites, value );
+            log.info( "sslNamedGroups {} -> {}", this.sslNamedGroups, value );
+            this.sslNamedGroups = value;
+            this.sslSettings = settings;
+        }
+    }
+
+    private static List<String> copyOf( List<String> values ) {
+        return values != null ? List.copyOf( values ) : List.of();
     }
 
     private void configureSslEngine( SSLEngine engine ) {
@@ -831,29 +860,33 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      * a new SSLContext only if the keystore content has changed: a new context drops the session cache and the session ticket keys,
      * the reconnecting clients lose the resumption ( a full handshake instead of ~2.5x cheaper PSK one )
      */
-    public synchronized void refreshCertificates() {
+    public void refreshCertificates() {
         try {
             if( isHttpsEnabled() ) {
                 log.debug( "refreshCertificates location {}...", defaultPort.keyStore );
 
+                // the ( possibly remote ) read is outside the lock
                 byte[] keyStore = readKeyStore( defaultPort.keyStore );
                 byte[] digest = sha256( keyStore );
-                if( Arrays.equals( digest, keyStoreDigest ) ) {
-                    log.debug( "refreshCertificates location {}... not changed", defaultPort.keyStore );
-                    return;
+
+                synchronized( refreshCertificatesLock ) {
+                    if( Arrays.equals( digest, keyStoreDigest ) ) {
+                        log.debug( "refreshCertificates location {}... not changed", defaultPort.keyStore );
+                        return;
+                    }
+
+                    keyManagers = makeKeyManagers( keyStore, defaultPort.keyStore, defaultPort.password );
+
+                    List<Undertow.ListenerInfo> listenerInfo = undertow.getListenerInfo();
+
+                    SSLContext sslContext = createSslContext();
+
+                    listenerInfo
+                        .stream()
+                        .filter( li -> li.getSslContext() != null )
+                        .forEach( li -> li.setSslContext( sslContext ) );
+                    keyStoreDigest = digest;
                 }
-
-                keyManagers = makeKeyManagers( keyStore, defaultPort.keyStore, defaultPort.password );
-
-                List<Undertow.ListenerInfo> listenerInfo = undertow.getListenerInfo();
-
-                SSLContext sslContext = createSslContext();
-
-                listenerInfo
-                    .stream()
-                    .filter( li -> li.getSslContext() != null )
-                    .forEach( li -> li.setSslContext( sslContext ) );
-                keyStoreDigest = digest;
 
                 log.info( "refreshCertificates location {}... Done (the keystore has changed)", defaultPort.keyStore );
             }
@@ -891,18 +924,48 @@ public class NioHttpServer implements Closeable, AutoCloseable {
     record SslSettings( String[] protocols, String[] cipherSuites, String[] namedGroups ) {
         static final SslSettings JDK_DEFAULT = new SslSettings( null, null, null );
 
+        /**
+         * @throws IllegalArgumentException a name the JDK does not enable ( protocols and cipher suites: case-sensitive, as in JSSE )
+         *                                  or no cipher suite for any of the protocols ( no handshake is possible )
+         */
         static SslSettings of( List<String> protocols, List<String> cipherSuites, List<String> namedGroups ) {
-            return new SslSettings(
-                validate( "sslProtocols", protocols, SupportedTls.PROTOCOLS ),
-                validate( "sslCipherSuites", cipherSuites, SupportedTls.CIPHER_SUITES ),
-                validate( "sslNamedGroups", namedGroups, SupportedTls.NAMED_GROUPS ) );
+            String[] p = validate( "sslProtocols", protocols, SupportedTls.PROTOCOLS );
+            String[] c = validate( "sslCipherSuites", cipherSuites, SupportedTls.CIPHER_SUITES );
+            String[] g = validate( "sslNamedGroups", namedGroups, SupportedTls.NAMED_GROUPS );
+
+            List<String> enabledProtocols = p != null ? Arrays.asList( p ) : List.copyOf( SupportedTls.PROTOCOLS );
+            List<String> enabledCipherSuites = c != null ? Arrays.asList( c ) : List.copyOf( SupportedTls.CIPHER_SUITES );
+            List<String> usable = new ArrayList<>();
+            for( String protocol : enabledProtocols ) {
+                boolean found = false;
+                for( String cipherSuite : enabledCipherSuites ) {
+                    if( isUsable( protocol, cipherSuite ) ) {
+                        found = true;
+                        break;
+                    }
+                }
+                if( found ) usable.add( protocol );
+                else log.warn( "tls: {} is enabled, but none of the cipher suites {} supports it", protocol, enabledCipherSuites );
+            }
+            Preconditions.checkArgument( !usable.isEmpty(), "tls: no cipher suite of %s supports any of the protocols %s", enabledCipherSuites, enabledProtocols );
+
+            return new SslSettings( p, c, g );
         }
 
-        private static String[] validate( String name, List<String> values, Set<String> supported ) {
+        /**
+         * TLSv1.3 suites have no key exchange / authentication part ( TLS_AES_128_GCM_SHA256 ), the older ones have ( TLS_ECDHE_RSA_WITH_... ).
+         */
+        private static boolean isUsable( String protocol, String cipherSuite ) {
+            if( cipherSuite.endsWith( "_SCSV" ) ) return false;
+            boolean tls13Suite = !cipherSuite.contains( "_WITH_" );
+            return "TLSv1.3".equals( protocol ) == tls13Suite;
+        }
+
+        private static String[] validate( String name, List<String> values, Set<String> enabled ) {
             if( values == null || values.isEmpty() ) return null;
 
             for( String value : values ) {
-                Preconditions.checkArgument( supported.contains( value ), "%s: unsupported '%s', supported: %s", name, value, supported );
+                Preconditions.checkArgument( enabled.contains( value ), "%s: unsupported or disabled '%s', available: %s", name, value, enabled );
             }
             return values.toArray( String[]::new );
         }
@@ -929,7 +992,9 @@ public class NioHttpServer implements Closeable, AutoCloseable {
     }
 
     /**
-     * what the JDK supports; named groups: the JDK enabled ones ( a group outside jdk.tls.namedGroups cannot be enabled )
+     * what the JDK server enables by default: supported and not disabled by jdk.tls.disabledAlgorithms
+     * ( TLSv1.1, TLS_RSA_* etc. are supported, but fail every handshake ).
+     * Protocols and cipher suites: case-sensitive ( JSSE rejects 'tlsv1.3' ), named groups: case-insensitive ( as in JSSE )
      */
     private static final class SupportedTls {
         static final Set<String> PROTOCOLS;
@@ -941,18 +1006,16 @@ public class NioHttpServer implements Closeable, AutoCloseable {
                 SSLContext sslContext = SSLContext.getInstance( "TLS" );
                 sslContext.init( null, null, null );
                 SSLEngine engine = sslContext.createSSLEngine();
-                PROTOCOLS = caseInsensitive( engine.getSupportedProtocols() );
-                CIPHER_SUITES = caseInsensitive( engine.getSupportedCipherSuites() );
-                NAMED_GROUPS = caseInsensitive( engine.getSSLParameters().getNamedGroups() );
+                engine.setUseClientMode( false );
+                PROTOCOLS = Collections.unmodifiableSet( new LinkedHashSet<>( Arrays.asList( engine.getEnabledProtocols() ) ) );
+                CIPHER_SUITES = Collections.unmodifiableSet( new LinkedHashSet<>( Arrays.asList( engine.getEnabledCipherSuites() ) ) );
+                TreeSet<String> namedGroups = new TreeSet<>( String.CASE_INSENSITIVE_ORDER );
+                String[] defaultNamedGroups = engine.getSSLParameters().getNamedGroups();
+                if( defaultNamedGroups != null ) namedGroups.addAll( Arrays.asList( defaultNamedGroups ) );
+                NAMED_GROUPS = Collections.unmodifiableSet( namedGroups );
             } catch( Exception e ) {
                 throw new ExceptionInInitializerError( e );
             }
-        }
-
-        private static Set<String> caseInsensitive( String[] values ) {
-            TreeSet<String> set = new TreeSet<>( String.CASE_INSENSITIVE_ORDER );
-            if( values != null ) set.addAll( Arrays.asList( values ) );
-            return Collections.unmodifiableSet( set );
         }
     }
 }

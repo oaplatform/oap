@@ -462,6 +462,86 @@ public class NioHttpServerTest extends Fixtures {
         }
     }
 
+    @Test
+    public void testTlsValidation() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.start();
+
+            // JSSE names are case-sensitive: 'tlsv1.3' would break every new connection
+            assertThatThrownBy( () -> httpServer.setSslProtocols( List.of( "tlsv1.3" ) ) ).isInstanceOf( IllegalArgumentException.class );
+            assertThatThrownBy( () -> httpServer.setSslCipherSuites( List.of( "tls_aes_128_gcm_sha256" ) ) ).isInstanceOf( IllegalArgumentException.class );
+            // named groups are case-insensitive in JSSE
+            httpServer.setSslNamedGroups( List.of( "X25519", "secp256r1" ) );
+
+            // supported, but disabled by jdk.tls.disabledAlgorithms
+            assertThatThrownBy( () -> httpServer.setSslProtocols( List.of( "TLSv1.1" ) ) ).isInstanceOf( IllegalArgumentException.class );
+            assertThatThrownBy( () -> httpServer.setSslCipherSuites( List.of( "TLS_RSA_WITH_AES_128_GCM_SHA256" ) ) ).isInstanceOf( IllegalArgumentException.class );
+
+            // no cipher suite for the protocol
+            httpServer.setSslCipherSuites( List.of( "TLS_CHACHA20_POLY1305_SHA256" ) );
+            assertThatThrownBy( () -> httpServer.setSslProtocols( List.of( "TLSv1.2" ) ) )
+                .isInstanceOf( IllegalArgumentException.class )
+                .hasMessageContaining( "no cipher suite" );
+            assertThat( httpServer.sslProtocols ).containsExactly( "TLSv1.3", "TLSv1.2" );
+
+            // the setter keeps a copy
+            List<String> cipherSuites = new ArrayList<>( List.of( "TLS_AES_128_GCM_SHA256" ) );
+            httpServer.setSslCipherSuites( cipherSuites );
+            cipherSuites.add( "BOGUS" );
+            assertThat( httpServer.sslCipherSuites ).containsExactly( "TLS_AES_128_GCM_SHA256" );
+
+            assertThat( tlsHandshake( httpsPort, null, null, null ).getCipherSuite() ).isEqualTo( "TLS_AES_128_GCM_SHA256" );
+        }
+    }
+
+    @Test
+    public void testTlsInvalidSettingsFailStart() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.sslNamedGroups = List.of( "bogus-group" );
+
+            assertThatThrownBy( httpServer::start ).isInstanceOf( IllegalArgumentException.class );
+            assertThat( httpServer.undertow ).isNull();
+        }
+    }
+
+    @Test
+    public void testTlsLegacyCbcClient() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.start();
+
+            SSLSession session = tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, new String[] { "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256" }, null );
+            assertThat( session.getCipherSuite() ).isEqualTo( "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256" );
+        }
+    }
+
+    /**
+     * TLSv1.2 picks an ECDSA certificate only if its curve is an enabled named group.
+     * keytool -genkeypair -alias ec521 -keyalg EC -groupname secp521r1 -sigalg SHA512withECDSA -dname "CN=localhost,OU=IT" -validity 36500 -keystore test_https_p521.jks -storetype JKS -storepass 1234567 -keypass 1234567
+     */
+    @Test
+    public void testTlsP521Certificate() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = new NioHttpServer( new NioHttpServer.DefaultPort( httpPort, httpsPort,
+            Resources.urlOrThrow( getClass(), "/oap/http/test_https_p521.jks" ), "1234567" ) ) ) {
+            httpServer.start();
+
+            assertThat( peerKeyAlgorithm( tlsHandshake( httpsPort, null, null, null ) ) ).isEqualTo( "EC" );
+            SSLSession tls12 = tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, null );
+            assertThat( tls12.getCipherSuite() ).isEqualTo( "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" );
+        }
+    }
+
     /**
      * test_https_dual.jks: RSA + EC entries
      * keytool -genkeypair -alias rsa -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -dname "CN=localhost,OU=IT" -validity 36500 -keystore test_https_dual.jks -storetype JKS -storepass 1234567 -keypass 1234567

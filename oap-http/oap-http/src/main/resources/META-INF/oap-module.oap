@@ -41,13 +41,18 @@ services {
       sslHandshakeMinThreads = 2 // lower bound of the pool size; runtime: setSslHandshakeMinThreads (resize in place)
       sslHandshakeQueue = 1024 // pending handshake tasks when offload = true; overflow closes the new connection; runtime: setSslHandshakeQueue (new pool, the old one completes its queue)
       sslProtocols = [TLSv1.3, TLSv1.2] // https only; [] = JDK default; runtime: setSslProtocols (new connections)
-      sslCipherSuites = [ // https only, server preference order; [] = JDK default (AES_256 first); runtime: setSslCipherSuites (new connections)
+      sslCipherSuites = [ // https only, server preference order, case-sensitive JDK names; [] = JDK default (AES_256 first); runtime: setSslCipherSuites (new connections)
         TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256
         TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
         TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
         TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+        // legacy TLSv1.2 clients without AEAD
+        TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
+        TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384, TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384
+        TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+        TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
       ]
-      sslNamedGroups = [x25519, secp256r1, secp384r1] // https only; [] = JDK default; post-quantum hybrid (~+100us server CPU per handshake): [X25519MLKEM768, x25519, secp256r1, secp384r1]; runtime: setSslNamedGroups (new connections)
+      sslNamedGroups = [x25519, secp256r1, secp384r1, secp521r1] // https only; [] = JDK default; post-quantum hybrid (~+100us server CPU per handshake): [X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1]; TLSv1.2 needs the ECDSA certificate curve here; runtime: setSslNamedGroups (new connections)
       workerThreads = -1
       maxEntitySize = -1
       maxParameters = -1
