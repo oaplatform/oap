@@ -74,7 +74,7 @@
     </dependencies>
 
     <properties>
-        <oap.project.version>25.15.9</oap.project.version>
+        <oap.project.version>25.15.10</oap.project.version>
 
         <oap.deps.config.version>25.1.3</oap.deps.config.version>
         <oap.deps.oap-teamcity.version>25.0.0</oap.deps.oap-teamcity.version>
@@ -95,6 +95,7 @@
 
         <oap.deps.jackson.version>3.2.4</oap.deps.jackson.version>
         <oap.deps.bson4jackson.version>3.2.0</oap.deps.bson4jackson.version>
+        <oap.deps.json-unit.version>6.4.1</oap.deps.json-unit.version>
 
         <oap.deps.jol.version>0.17</oap.deps.jol.version>
 
