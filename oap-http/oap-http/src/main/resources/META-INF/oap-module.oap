@@ -24,7 +24,7 @@ services {
       defaultPort {
         httpPort = 8080
 //        httpsPort = 8443
-//        keyStore = /path
+//        keyStore = /path // ECDSA P-256 recommended: ~2x cheaper server handshake than RSA-2048; RSA + EC in one keystore: EC for the clients that support it, RSA for the rest
 //        password = ...
       }
       additionalHttpPorts {
@@ -40,6 +40,14 @@ services {
       sslHandshakeThreads = 0.25 // pool size when offload = true, relative to cores: 0 = max(2, cores), N, -N = cores - N, 1.5 = cores * 1.5, -1.5 = cores / 1.5; runtime: setSslHandshakeThreads (resize in place)
       sslHandshakeMinThreads = 2 // lower bound of the pool size; runtime: setSslHandshakeMinThreads (resize in place)
       sslHandshakeQueue = 1024 // pending handshake tasks when offload = true; overflow closes the new connection; runtime: setSslHandshakeQueue (new pool, the old one completes its queue)
+      sslProtocols = [TLSv1.3, TLSv1.2] // https only; [] = JDK default; runtime: setSslProtocols (new connections)
+      sslCipherSuites = [ // https only, server preference order; [] = JDK default (AES_256 first); runtime: setSslCipherSuites (new connections)
+        TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256
+        TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+      ]
+      sslNamedGroups = [x25519, secp256r1, secp384r1] // https only; [] = JDK default; post-quantum hybrid (~+100us server CPU per handshake): [X25519MLKEM768, x25519, secp256r1, secp384r1]; runtime: setSslNamedGroups (new connections)
       workerThreads = -1
       maxEntitySize = -1
       maxParameters = -1

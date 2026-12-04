@@ -41,8 +41,20 @@ import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.testng.annotations.Test;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +72,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class NioHttpServerTest extends Fixtures {
+    private static final String[] TLS13 = { "TLSv1.3" };
+
     private final MetricsFixture metrics = fixture( new MetricsFixture() );
 
     @Test
@@ -395,6 +409,150 @@ public class NioHttpServerTest extends Fixtures {
         }
     }
 
+    @Test
+    public void testTlsDefaults() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.start();
+
+            SSLSession tls13 = tlsHandshake( httpsPort, null, null, null );
+            assertThat( tls13.getProtocol() ).isEqualTo( "TLSv1.3" );
+            assertThat( tls13.getCipherSuite() ).isEqualTo( "TLS_AES_128_GCM_SHA256" );
+
+            SSLSession tls12 = tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, null );
+            assertThat( tls12.getProtocol() ).isEqualTo( "TLSv1.2" );
+            assertThat( tls12.getCipherSuite() ).isEqualTo( "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" );
+
+            // the post-quantum hybrid is disabled by default
+            assertThatThrownBy( () -> tlsHandshake( httpsPort, TLS13, null, new String[] { "X25519MLKEM768" } ) )
+                .isInstanceOf( SSLException.class );
+        }
+    }
+
+    @Test
+    public void testTlsRuntime() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            new TestHttpHandler( httpServer, "/test", "default-https" );
+            httpServer.start();
+
+            httpServer.setSslProtocols( List.of( "TLSv1.3" ) );
+            assertThatThrownBy( () -> tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, null ) )
+                .isInstanceOf( SSLException.class );
+            assertThat( tlsHandshake( httpsPort, null, null, null ).getProtocol() ).isEqualTo( "TLSv1.3" );
+            assertHttpsOk( httpsPort );
+
+            httpServer.setSslNamedGroups( List.of( "X25519MLKEM768", "x25519" ) );
+            assertThat( tlsHandshake( httpsPort, TLS13, null, new String[] { "X25519MLKEM768" } ).getProtocol() ).isEqualTo( "TLSv1.3" );
+
+            httpServer.setSslCipherSuites( List.of( "TLS_CHACHA20_POLY1305_SHA256" ) );
+            assertThat( tlsHandshake( httpsPort, null, null, null ).getCipherSuite() ).isEqualTo( "TLS_CHACHA20_POLY1305_SHA256" );
+
+            assertThatThrownBy( () -> httpServer.setSslCipherSuites( List.of( "BOGUS" ) ) )
+                .isInstanceOf( IllegalArgumentException.class )
+                .hasMessageContaining( "BOGUS" );
+            assertThatThrownBy( () -> httpServer.setSslNamedGroups( List.of( "bogus-group" ) ) )
+                .isInstanceOf( IllegalArgumentException.class );
+            assertThat( httpServer.sslCipherSuites ).containsExactly( "TLS_CHACHA20_POLY1305_SHA256" );
+            assertThat( tlsHandshake( httpsPort, null, null, null ).getCipherSuite() ).isEqualTo( "TLS_CHACHA20_POLY1305_SHA256" );
+        }
+    }
+
+    /**
+     * test_https_dual.jks: RSA + EC entries
+     * keytool -genkeypair -alias rsa -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -dname "CN=localhost,OU=IT" -validity 36500 -keystore test_https_dual.jks -storetype JKS -storepass 1234567 -keypass 1234567
+     * keytool -genkeypair -alias ec -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -dname "CN=localhost,OU=IT" -validity 36500 -keystore test_https_dual.jks -storetype JKS -storepass 1234567 -keypass 1234567
+     */
+    @Test
+    public void testTlsEcdsaCertificate() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = new NioHttpServer( new NioHttpServer.DefaultPort( httpPort, httpsPort,
+            Resources.urlOrThrow( getClass(), "/oap/http/test_https_dual.jks" ), "1234567" ) ) ) {
+            httpServer.start();
+
+            SSLSession tls13 = tlsHandshake( httpsPort, null, null, null );
+            assertThat( peerKeyAlgorithm( tls13 ) ).isEqualTo( "EC" );
+            assertThat( tls13.getCipherSuite() ).isEqualTo( "TLS_AES_128_GCM_SHA256" );
+
+            SSLSession tls12 = tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, null );
+            assertThat( peerKeyAlgorithm( tls12 ) ).isEqualTo( "EC" );
+            assertThat( tls12.getCipherSuite() ).isEqualTo( "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" );
+
+            // a client without ECDSA: the RSA certificate
+            SSLSession rsaOnly = tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, new String[] { "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" }, null );
+            assertThat( peerKeyAlgorithm( rsaOnly ) ).isEqualTo( "RSA" );
+        }
+    }
+
+    @Test
+    public void testRefreshCertificatesKeepsSslContextIfUnchanged() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+        Path keyStore = Files.createTempFile( "nio-http-server", ".jks" );
+
+        try {
+            Files.copy( Resources.filePath( getClass(), "/oap/http/test_https.jks" ).get(), keyStore, StandardCopyOption.REPLACE_EXISTING );
+
+            try( NioHttpServer httpServer = new NioHttpServer( new NioHttpServer.DefaultPort( httpPort, httpsPort, keyStore.toUri().toURL(), "1234567" ) ) ) {
+                httpServer.autoRefreshCertificates = -1;
+                httpServer.start();
+
+                SSLContext sslContext = httpsSslContext( httpServer );
+                assertThat( peerKeyAlgorithm( tlsHandshake( httpsPort, null, null, null ) ) ).isEqualTo( "RSA" );
+
+                httpServer.refreshCertificates();
+                assertThat( httpsSslContext( httpServer ) ).isSameAs( sslContext );
+
+                Files.copy( Resources.filePath( getClass(), "/oap/http/test_https_dual.jks" ).get(), keyStore, StandardCopyOption.REPLACE_EXISTING );
+                httpServer.refreshCertificates();
+                assertThat( httpsSslContext( httpServer ) ).isNotSameAs( sslContext );
+
+                SSLSession session = tlsHandshake( httpsPort, null, null, null );
+                assertThat( peerKeyAlgorithm( session ) ).isEqualTo( "EC" );
+                assertThat( session.getCipherSuite() ).isEqualTo( "TLS_AES_128_GCM_SHA256" );
+            }
+        } finally {
+            Files.deleteIfExists( keyStore );
+        }
+    }
+
+    private static SSLContext httpsSslContext( NioHttpServer httpServer ) {
+        return httpServer.undertow.getListenerInfo().stream()
+            .filter( li -> li.getSslContext() != null )
+            .findFirst()
+            .orElseThrow()
+            .getSslContext();
+    }
+
+    private static String peerKeyAlgorithm( SSLSession session ) throws SSLPeerUnverifiedException {
+        return session.getPeerCertificates()[0].getPublicKey().getAlgorithm();
+    }
+
+    /**
+     * a new SSLContext per call: a full handshake, no resumption
+     */
+    private static SSLSession tlsHandshake( int port, String[] protocols, String[] cipherSuites, String[] namedGroups ) throws Exception {
+        SSLContext sslContext = SSLContext.getInstance( "TLS" );
+        sslContext.init( null, new TrustManager[] { new TrustAllManager() }, null );
+
+        try( SSLSocket socket = ( SSLSocket ) sslContext.getSocketFactory().createSocket( "localhost", port ) ) {
+            socket.setSoTimeout( 10_000 );
+            SSLParameters parameters = socket.getSSLParameters();
+            if( protocols != null ) parameters.setProtocols( protocols );
+            if( cipherSuites != null ) parameters.setCipherSuites( cipherSuites );
+            if( namedGroups != null ) parameters.setNamedGroups( namedGroups );
+            socket.setSSLParameters( parameters );
+            socket.startHandshake();
+            return socket.getSession();
+        }
+    }
+
     private void assertHttpsOk( int httpsPort ) throws Exception {
         // a new client - a new TLS handshake
         try( org.eclipse.jetty.client.HttpClient httpClient = httpsClient() ) {
@@ -424,6 +582,21 @@ public class NioHttpServerTest extends Fixtures {
             latch.await();
         } catch( InterruptedException e ) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private static final class TrustAllManager implements X509TrustManager {
+        @Override
+        public void checkClientTrusted( X509Certificate[] chain, String authType ) {
+        }
+
+        @Override
+        public void checkServerTrusted( X509Certificate[] chain, String authType ) {
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
         }
     }
 
