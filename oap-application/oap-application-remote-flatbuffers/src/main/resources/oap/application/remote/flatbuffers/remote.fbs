@@ -1,0 +1,55 @@
+// oap-remote FlatBuffers protocol v1.
+//
+// Normative description: oap-application/README-remote.md
+//
+// Transport: HTTP POST to the remoting context (default "/remote/" on the "httpprivate" port),
+//   Content-Type: application/x-oap-remote-flatbuffers (request and response).
+// Framing: every message is a size-prefixed buffer (uint32 little-endian length, then the buffer;
+//   FlatBufferBuilder.finishSizePrefixed), at most 64 MiB. No file identifier.
+//   The request body is one Request message. The response body is a sequence of Response messages:
+//     value result:  Response(kind = Value) | Response(kind = Error)
+//     stream result: Response(kind = Item)* Response(kind = End)
+//                    | Response(kind = Item)* Response(kind = Error)
+// HTTP status:
+//   200 - value, application error or stream
+//   404 - unknown service or method, body: Response(kind = Error)
+//   400 - malformed request or unsupported version, body: text/plain
+//   415 - the server has no FlatBuffers codec, body: text/plain
+// Method resolution: by name and number of arguments (remote interfaces have no overloaded methods).
+// Values: argument and result values are complete (not size-prefixed) flatbuffers whose root table is
+//   the type of the remote interface signature. An absent field is a null value.
+//   void results are Response(kind = Value) without a value.
+
+namespace oap.remote;
+
+enum Kind : ushort {
+  Value = 0,   // single result in "value"
+  Item = 1,    // stream element in "value"
+  End = 2,     // end of stream
+  Error = 3    // failure in "error"
+}
+
+table Request {
+  version: ushort;          // protocol version, must be 1
+  service: string;          // "module.service", e.g. "my-module.my-service"
+  method: string;           // method name
+  arguments: [Argument];    // in the order of the method parameters
+}
+
+table Argument {
+  name: string;             // parameter name, informational only
+  value: [ubyte];           // flatbuffer of the parameter type, absent = null
+}
+
+table Response {
+  kind: Kind;
+  value: [ubyte];           // kind = Value | Item
+  error: Error;             // kind = Error
+}
+
+table Error {
+  type: string;             // error type, the exception class name for Java servers
+  message: string;
+}
+
+root_type Request;

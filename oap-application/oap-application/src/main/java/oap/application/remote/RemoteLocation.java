@@ -40,13 +40,22 @@ public class RemoteLocation implements Serializable {
     public URI url;
     public String name;
     public long timeout = DEFAULT_TIMEOUT;
+    /**
+     * {@link RemoteCodec#name()}: {@code java} (default), {@code capnproto}, {@code flatbuffers}
+     */
+    public String codec = JavaRemoteCodec.NAME;
 
     public RemoteLocation() {
     }
 
     public RemoteLocation( URI url, String name, long timeout ) {
+        this( url, name, timeout, JavaRemoteCodec.NAME );
+    }
+
+    public RemoteLocation( URI url, String name, long timeout, String codec ) {
         this.url = url;
         this.name = name;
         this.timeout = timeout;
+        this.codec = codec;
     }
 }

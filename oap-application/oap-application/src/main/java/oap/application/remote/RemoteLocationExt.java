@@ -6,7 +6,9 @@ import oap.application.ServiceKernelListener;
 import oap.application.ServiceTree;
 import oap.reflect.Reflection;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 public class RemoteLocationExt extends RemoteLocation implements ServiceKernelListener {
     @Override
@@ -16,10 +18,21 @@ public class RemoteLocationExt extends RemoteLocation implements ServiceKernelLi
 
     @Override
     public List<String> validate( ModuleItem.ServiceItem serviceItem ) {
+        List<String> errors = new ArrayList<>();
         if( url == null ) {
-            return List.of( "remote.url == null: service " + serviceItem.toString() );
+            errors.add( "remote.url == null: service " + serviceItem.toString() );
         }
 
-        return List.of();
+        String codecName = codec != null ? codec : JavaRemoteCodec.NAME;
+        Optional<RemoteCodec> remoteCodec = RemoteCodecs.find( codecName );
+        if( remoteCodec.isEmpty() ) {
+            errors.add( RemoteCodecs.notFoundMessage( codecName ) + ": service " + serviceItem );
+        } else if( remoteCodec.get() != RemoteCodecs.JAVA ) {
+            for( String error : remoteCodec.get().validate( serviceItem.getReflection().underlying ) ) {
+                errors.add( error + ": service " + serviceItem );
+            }
+        }
+
+        return errors;
     }
 }

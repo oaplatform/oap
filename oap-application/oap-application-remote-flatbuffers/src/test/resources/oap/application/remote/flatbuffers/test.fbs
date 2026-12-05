@@ -1,0 +1,10 @@
+// Test schema, Point.java is written by hand in the style of flatc --java output.
+namespace oap.application.remote.flatbuffers;
+
+table Point {
+  x: int;
+  y: int;
+  label: string;
+}
+
+root_type Point;

@@ -1,0 +1,21 @@
+name = capnproto-remoting
+dependsOn = [
+  oap
+  oap-http
+  oap-remote
+]
+
+services {
+  point-service {
+    implementation = oap.application.remote.capnproto.PointServiceImpl
+  }
+
+  point-client {
+    implementation = oap.application.remote.capnproto.PointService
+    remote {
+      url = "http://localhost/remote/"
+      name = <modules.capnproto-remoting.point-service>
+      codec = capnproto
+    }
+  }
+}

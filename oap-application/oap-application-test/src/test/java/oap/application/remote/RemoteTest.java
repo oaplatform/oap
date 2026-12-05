@@ -34,7 +34,11 @@ import org.assertj.core.api.Assertions;
 import org.testng.annotations.Test;
 
 import java.net.ConnectException;
+import java.net.URI;
 import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -131,4 +135,38 @@ public class RemoteTest extends Fixtures {
         }
     }
 
+    @Test
+    public void testCodecNotFound() {
+        List<URL> modules = Module.CONFIGURATION.urlsFromClassPath();
+        modules.add( urlOfTestResource( getClass(), "missing_codec.oap" ) );
+
+        try( Kernel kernel = new Kernel( modules ) ) {
+            assertThatCode( () -> kernel.start( Map.of( "boot.main", "oap-module-with-missing-codec" ) ) )
+                .isInstanceOf( ApplicationException.class )
+                .hasMessage( "error: [remote codec 'capnproto' not found, add dependency oap:oap-application-remote-capnproto: "
+                    + "service oap-module-with-missing-codec.remote-client]" );
+        }
+    }
+
+    @Test
+    public void testUnsupportedContentType() throws Exception {
+        int port = Ports.getFreePort( getClass() );
+        List<URL> modules = Module.CONFIGURATION.urlsFromClassPath();
+        modules.add( urlOfTestResource( getClass(), "module.oap" ) );
+
+        try( Kernel kernel = new Kernel( modules );
+             HttpClient client = HttpClient.newHttpClient() ) {
+            kernel.start( ApplicationConfiguration.load( urlOfTestResource( RemoteTest.class, "application-remote.conf" ),
+                List.of(),
+                Map.of( "HTTP_PORT", port ) ) );
+
+            HttpResponse<String> response = client.send( HttpRequest.newBuilder( URI.create( "http://localhost:" + port + "/remote/" ) )
+                .header( "Content-Type", "application/x-unknown" )
+                .POST( HttpRequest.BodyPublishers.ofByteArray( new byte[] { 1 } ) )
+                .build(), HttpResponse.BodyHandlers.ofString() );
+
+            assertThat( response.statusCode() ).isEqualTo( 415 );
+            assertThat( response.body() ).contains( "unsupported remote content type 'application/x-unknown'" );
+        }
+    }
 }
