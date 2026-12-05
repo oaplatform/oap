@@ -25,6 +25,7 @@
 package oap.application.remote.flatbuffers;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -61,6 +62,6 @@ public class PointServiceImpl implements PointService {
 
     @Override
     public CompletableFuture<Point> async( Point point ) {
-        return CompletableFuture.supplyAsync( () -> point( point.x(), point.y(), "async" ) );
+        return CompletableFuture.supplyAsync( () -> point( point.x(), point.y(), "async" ), CompletableFuture.delayedExecutor( 100, TimeUnit.MILLISECONDS ) );
     }
 }

@@ -39,6 +39,8 @@ import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
 import static java.net.HttpURLConnection.HTTP_BAD_REQUEST;
 import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
@@ -159,16 +161,26 @@ public class Remote implements HttpHandler {
                 log.debug( "request {}", request );
             }
 
-            RemoteRequest finalRequest = request;
-            result.whenComplete( ( v, ex ) -> {
-                boolean written = writeResponse( exchange, codec, finalRequest, status.getValue(), v, ex );
+            // the handler runs on a virtual thread (BlockingHandler) and the exchange ends when it returns:
+            // wait for the result here, a write from a completion callback would go to an already finished exchange
+            Object value = null;
+            Throwable error = null;
+            try {
+                value = result.get();
+            } catch( ExecutionException e ) {
+                error = e.getCause() instanceof CompletionException ce && ce.getCause() != null ? ce.getCause() : e.getCause();
+            } catch( InterruptedException e ) {
+                Thread.currentThread().interrupt();
+                error = e;
+            }
 
-                if( ex == null && written ) {
-                    successMetrics.increment();
-                } else {
-                    errorMetrics.increment();
-                }
-            } );
+            boolean written = writeResponse( exchange, codec, request, status.getValue(), value, error );
+
+            if( error == null && written ) {
+                successMetrics.increment();
+            } else {
+                errorMetrics.increment();
+            }
 
         } catch( Throwable e ) {
             log.error( "invocation {}", request, e );

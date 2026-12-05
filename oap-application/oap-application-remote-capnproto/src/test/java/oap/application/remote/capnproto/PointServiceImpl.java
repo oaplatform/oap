@@ -25,6 +25,7 @@
 package oap.application.remote.capnproto;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -67,6 +68,6 @@ public class PointServiceImpl implements PointService {
 
     @Override
     public CompletableFuture<TestProto.Point.Reader> async( TestProto.Point.Reader point ) {
-        return CompletableFuture.supplyAsync( () -> point( point.getX(), point.getY(), "async" ) );
+        return CompletableFuture.supplyAsync( () -> point( point.getX(), point.getY(), "async" ), CompletableFuture.delayedExecutor( 100, TimeUnit.MILLISECONDS ) );
     }
 }
