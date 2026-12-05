@@ -30,23 +30,22 @@ import lombok.extern.slf4j.Slf4j;
 import oap.http.server.nio.HttpHandler;
 import oap.http.server.nio.HttpServerExchange;
 import oap.http.server.nio.NioHttpServer;
-import oap.util.function.Try;
 import org.apache.commons.lang3.mutable.MutableInt;
 
 import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
-import java.util.List;
+import java.lang.reflect.Method;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Stream;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
+import static java.net.HttpURLConnection.HTTP_BAD_REQUEST;
 import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 import static java.net.HttpURLConnection.HTTP_OK;
-import static oap.http.Http.ContentType.APPLICATION_OCTET_STREAM;
+import static java.net.HttpURLConnection.HTTP_UNSUPPORTED_TYPE;
 import static oap.http.Http.ContentType.TEXT_PLAIN;
 import static oap.http.Http.Headers.CONTENT_TYPE;
 
@@ -80,7 +79,7 @@ public class Remote implements HttpHandler {
     }
 
     public void start() {
-        log.info( "context {}", context );
+        log.info( "context {} codecs {}", context, RemoteCodecs.all().stream().map( RemoteCodec::name ).toList() );
     }
 
     @Override
@@ -90,26 +89,55 @@ public class Remote implements HttpHandler {
 
     @Override
     public void handleRequest( HttpServerExchange exchange ) {
-        RemoteInvocation invocation = null;
+        String contentType = exchange.getRequestHeader( CONTENT_TYPE );
+        RemoteCodec codec = RemoteCodecs.byContentType( contentType ).orElse( null );
+        if( codec == null ) {
+            errorMetrics.increment();
+            sendText( exchange, HTTP_UNSUPPORTED_TYPE, "unsupported remote content type '" + contentType + "', available "
+                + RemoteCodecs.all().stream().map( RemoteCodec::contentType ).toList() );
+            return;
+        }
+
+        RemoteRequest request = null;
         try {
+            try {
+                request = codec.readRequest( exchange.getInputStream() );
+            } catch( IOException | RuntimeException e ) {
+                log.debug( "invalid {} request", codec.name(), e );
+                errorMetrics.increment();
+                sendText( exchange, HTTP_BAD_REQUEST, "invalid " + codec.name() + " request: " + e.getMessage() );
+                return;
+            }
 
-            invocation = getRemoteInvocation( exchange.getInputStream() );
-
-            Object service = services.get( invocation.service );
+            Object service = services.get( request.service() );
 
             if( service == null ) {
                 errorMetrics.increment();
-                exchange.setStatusCode( HTTP_NOT_FOUND );
-                exchange.setResponseHeader( CONTENT_TYPE, TEXT_PLAIN );
-                exchange.setReasonPhrase( invocation.service + " not found among " + services.keySet() + " in " + services.getName() );
+                String message = request.service() + " not found among " + services.keySet() + " in " + services.getName();
+                if( codec == RemoteCodecs.JAVA ) {
+                    exchange.setStatusCode( HTTP_NOT_FOUND );
+                    exchange.setResponseHeader( CONTENT_TYPE, TEXT_PLAIN );
+                    exchange.setReasonPhrase( message );
+                } else {
+                    writeResponse( exchange, codec, request, HTTP_NOT_FOUND, null, new RemoteInvocationException( message ) );
+                }
                 return;
             }
             CompletableFuture<?> result;
             MutableInt status = new MutableInt( HTTP_OK );
             try {
-                Object invokeResult = service.getClass()
-                    .getMethod( invocation.method, invocation.types() )
-                    .invoke( service, invocation.values() );
+                Method method = request.resolve( service.getClass() );
+                Object[] arguments;
+                try {
+                    arguments = request.arguments( method );
+                } catch( IOException | RuntimeException e ) {
+                    log.debug( "invalid {} request arguments {}", codec.name(), request, e );
+                    errorMetrics.increment();
+                    sendText( exchange, HTTP_BAD_REQUEST, "invalid " + codec.name() + " request arguments: " + e.getMessage() );
+                    return;
+                }
+
+                Object invokeResult = method.invoke( service, arguments );
 
                 if( invokeResult instanceof CompletableFuture<?> cf ) {
                     result = cf;
@@ -121,70 +149,70 @@ public class Remote implements HttpHandler {
                 // transport error - illegal setup
                 // wrapping into RIE to be handled at client's properly
                 log.error( "method [{}#{}] doesn't exist or access isn't allowed",
-                    service.getClass().getCanonicalName(), invocation.method, e );
-                log.debug( "method '{}' types {} parameters {}",
-                    invocation.method,
-                    invocation.types() != null ? List.of( invocation.types() ) : null,
-                    invocation.values() != null ? List.of( invocation.values() ) : null );
+                    service.getClass().getCanonicalName(), request.method(), e );
+                log.debug( "request {}", request );
                 status.setValue( HTTP_NOT_FOUND );
                 result = CompletableFuture.failedFuture( new RemoteInvocationException( e ) );
             } catch( InvocationTargetException e ) {
                 // application error
                 result = CompletableFuture.failedFuture( e.getCause() );
                 log.warn( "{} occurred on call to method [{}#{}]",
-                    e.getCause().getClass().getCanonicalName(), service.getClass().getCanonicalName(), invocation.method, e );
-                log.debug( "method '{}' types {} parameters {}",
-                    invocation.method,
-                    invocation.types() != null ? List.of( invocation.types() ) : null,
-                    invocation.values() != null ? List.of( invocation.values() ) : null );
+                    e.getCause().getClass().getCanonicalName(), service.getClass().getCanonicalName(), request.method(), e );
+                log.debug( "request {}", request );
             }
 
-            RemoteInvocation finalInvocation = invocation;
-            result.whenComplete( ( v, ex ) -> {
-                exchange.setStatusCode( status.getValue() );
-                exchange.setResponseHeader( CONTENT_TYPE, APPLICATION_OCTET_STREAM );
+            // the handler runs on a virtual thread (BlockingHandler) and the exchange ends when it returns:
+            // wait for the result here, a write from a completion callback would go to an already finished exchange
+            Object value = null;
+            Throwable error = null;
+            try {
+                value = result.get();
+            } catch( ExecutionException e ) {
+                error = e.getCause() instanceof CompletionException ce && ce.getCause() != null ? ce.getCause() : e.getCause();
+            } catch( InterruptedException e ) {
+                Thread.currentThread().interrupt();
+                error = e;
+            }
 
-                try( OutputStream outputStream = exchange.getOutputStream();
-                     BufferedOutputStream bos = new BufferedOutputStream( outputStream );
-                     DataOutputStream dos = new DataOutputStream( bos ) ) {
-                    dos.writeBoolean( ex == null );
+            boolean written = writeResponse( exchange, codec, request, status.getValue(), value, error );
 
-                    if( ex != null ) {
-                        RemoteObjectCodec.writeObjectWithSize( dos, ex );
-                    } else if( v instanceof Stream<?> ) {
-                        dos.writeBoolean( true );
-
-                        ( ( Stream<?> ) v ).forEach( Try.consume( obj -> {
-                            dos.writeBoolean( true );
-                            RemoteObjectCodec.writeObjectWithSize( dos, obj );
-                        } ) );
-                        dos.writeBoolean( false );
-                    } else {
-                        dos.writeBoolean( false );
-                        RemoteObjectCodec.writeObjectWithSize( dos, v );
-                    }
-                } catch( Throwable e ) {
-                    log.error( "invocation {}", finalInvocation, e );
-                }
-                if( ex != null ) {
-                    successMetrics.increment();
-                } else {
-                    errorMetrics.increment();
-                }
-            } );
+            if( error == null && written ) {
+                successMetrics.increment();
+            } else {
+                errorMetrics.increment();
+            }
 
         } catch( Throwable e ) {
-            log.error( "invocation {}", invocation, e );
+            log.error( "invocation {}", request, e );
         }
     }
 
-    public RemoteInvocation getRemoteInvocation( InputStream body ) throws IOException {
-        DataInputStream dis = new DataInputStream( body );
-        int version = dis.readInt();
-        if( version != RemoteInvocation.VERSION ) throw new IOException( "Unsupported RPC protocol version: " + version );
+    /**
+     * @return {@code true} if a successful response was written
+     */
+    private static boolean writeResponse( HttpServerExchange exchange, RemoteCodec codec, RemoteRequest request, int status, Object value, Throwable error ) {
+        exchange.setStatusCode( status );
+        exchange.setResponseHeader( CONTENT_TYPE, codec.contentType() );
 
-        RemoteInvocation invocation = RemoteObjectCodec.<RemoteInvocation>readObjectWithSize( dis );
-        log.trace( "invoke v{} - {}", version, invocation );
-        return invocation;
+        try( OutputStream outputStream = exchange.getOutputStream();
+             BufferedOutputStream bos = new BufferedOutputStream( outputStream ) ) {
+            return codec.writeResponse( bos, value, error );
+        } catch( Throwable e ) {
+            log.error( "invocation {}", request, e );
+            return false;
+        }
+    }
+
+    private static void sendText( HttpServerExchange exchange, int status, String message ) {
+        exchange.setStatusCode( status );
+        exchange.setResponseHeader( CONTENT_TYPE, TEXT_PLAIN );
+        exchange.send( message );
+    }
+
+    /**
+     * Java protocol only, see {@link JavaRemoteCodec#readInvocation(InputStream)}.
+     */
+    public RemoteInvocation getRemoteInvocation( InputStream body ) throws IOException {
+        return ( ( JavaRemoteCodec ) RemoteCodecs.JAVA ).readInvocation( body );
     }
 }

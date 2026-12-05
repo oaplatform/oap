@@ -1,0 +1,12 @@
+name = flatbuffers-invalid-remoting
+
+services {
+  invalid-client {
+    implementation = "oap.application.remote.flatbuffers.FlatBuffersRemoteCodecTest$InvalidService"
+    remote {
+      url = "http://localhost/remote/"
+      name = <modules.flatbuffers-invalid-remoting.invalid-client>
+      codec = flatbuffers
+    }
+  }
+}
