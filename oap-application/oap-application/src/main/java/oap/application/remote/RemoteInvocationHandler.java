@@ -27,39 +27,35 @@ import com.google.common.base.Preconditions;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import oap.application.ServiceKernelCommand;
 import oap.application.module.Reference;
 import oap.http.client.OapHttpClient;
 import oap.util.Result;
-import oap.util.Stream;
-import oap.util.function.Try;
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.InputStreamResponseListener;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.Response;
+import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
-import java.lang.reflect.Parameter;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
+import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 import static java.net.HttpURLConnection.HTTP_OK;
 
 @Slf4j
@@ -71,15 +67,18 @@ public final class RemoteInvocationHandler implements InvocationHandler {
     private final URI uri;
     private final String service;
     private final long timeout;
+    private final RemoteCodec codec;
 
     private RemoteInvocationHandler( String source,
                                      URI uri,
                                      String service,
-                                     long timeout ) {
+                                     long timeout,
+                                     RemoteCodec codec ) {
         this.source = source;
         this.uri = uri;
         this.service = service;
         this.timeout = timeout;
+        this.codec = codec;
 
         Preconditions.checkNotNull( uri );
         Preconditions.checkNotNull( service );
@@ -92,11 +91,12 @@ public final class RemoteInvocationHandler implements InvocationHandler {
     }
 
     public static Object proxy( String source, RemoteLocation remote, Class<?> clazz ) {
-        return proxy( source, remote.url, remote.name, clazz, remote.timeout );
-    }
+        String codecName = remote.codec != null ? remote.codec : JavaRemoteCodec.NAME;
+        RemoteCodec codec = RemoteCodecs.find( codecName )
+            .orElseThrow( () -> new IllegalArgumentException( RemoteCodecs.notFoundMessage( codecName ) ) );
 
-    private static Object proxy( String source, URI uri, String service, Class<?> clazz, long timeout ) {
-        return Proxy.newProxyInstance( clazz.getClassLoader(), new Class[] { clazz }, new RemoteInvocationHandler( source, uri, service, timeout ) );
+        return Proxy.newProxyInstance( clazz.getClassLoader(), new Class[] { clazz },
+            new RemoteInvocationHandler( source, remote.url, remote.name, remote.timeout, codec ) );
     }
 
     @Override
@@ -115,7 +115,14 @@ public final class RemoteInvocationHandler implements InvocationHandler {
                 .invokeWithArguments( args );
         }
 
-        Result<?, Throwable> result = invoke( method, args );
+        Result<?, Throwable> result = invoke( method, args != null ? args : new Object[0] );
+
+        if( CompletableFuture.class.isAssignableFrom( method.getReturnType() ) ) {
+            return result.isSuccess()
+                ? CompletableFuture.completedFuture( result.successValue )
+                : CompletableFuture.failedFuture( result.failureValue );
+        }
+
         if( result.isSuccess() ) {
             return result.successValue;
         } else {
@@ -128,78 +135,50 @@ public final class RemoteInvocationHandler implements InvocationHandler {
     }
 
     private Result<?, Throwable> invoke( Method method, Object[] args ) {
-        Parameter[] parameters = method.getParameters();
-        List<RemoteInvocation.Argument> arguments = new ArrayList<>();
-
-        for( int i = 0; i < parameters.length; i++ )
-            arguments.add( new RemoteInvocation.Argument( parameters[i].getName(),
-                parameters[i].getType(), args[i] ) );
-
-
-        byte[] invocationB = getInvocation( method, arguments );
-
         try {
+            byte[] invocationB = getInvocation( method, args );
+
             InputStreamResponseListener inputStreamResponseListener = new InputStreamResponseListener();
 
             Request request = OapHttpClient.DEFAULT_HTTP_CLIENT
                 .newRequest( uri )
                 .method( HttpMethod.POST )
-                .body( new BytesRequestContent( invocationB ) )
+                .body( new BytesRequestContent( codec.contentType(), invocationB ) )
                 .timeout( timeout, TimeUnit.MILLISECONDS );
-
 
             request.send( inputStreamResponseListener );
 
             try {
                 Response response = inputStreamResponseListener.get( timeout, TimeUnit.MILLISECONDS );
+                int status = response.getStatus();
+                String contentType = response.getHeaders().get( HttpHeader.CONTENT_TYPE );
 
-                if( response.getStatus() == HTTP_OK ) {
-                    InputStream inputStream = inputStreamResponseListener.getInputStream();
-                    BufferedInputStream bis = new BufferedInputStream( inputStream );
-                    DataInputStream dis = new DataInputStream( bis );
-                    boolean success = dis.readBoolean();
+                if( status == HTTP_OK && codec != RemoteCodecs.JAVA && !isCodecContentType( contentType ) ) {
+                    // a server without this codec (e.g. an old version) answers with its own protocol
+                    errorMetrics.increment();
+                    inputStreamResponseListener.getInputStream().close();
+                    return Result.failure( new RemoteInvocationException( "invocation failed " + this + "#" + service + "@" + method.getName()
+                        + ": the server does not support remote codec '" + codec.name() + "'"
+                        + " (response Content-Type '" + contentType + "', expected '" + codec.contentType() + "')" ) );
+                }
 
-                    try {
-                        if( !success ) {
-                            try {
-                                Throwable throwable = RemoteObjectCodec.readObjectWithSize( dis );
+                if( status == HTTP_OK || status == HTTP_NOT_FOUND && isCodecContentType( contentType ) ) {
+                    InputStream inputStream = new BufferedInputStream( inputStreamResponseListener.getInputStream() );
 
-                                if( throwable instanceof RemoteInvocationException riex ) {
-                                    errorMetrics.increment();
-                                    return Result.failure( riex );
-                                }
-
-                                errorMetrics.increment();
-                                return Result.failure( throwable );
-                            } finally {
-                                dis.close();
-                            }
-                        } else {
-                            boolean stream = dis.readBoolean();
-                            if( stream ) {
-                                ChainIterator it = new ChainIterator( dis );
-
-                                return Result.success( Stream.of( it ).onClose( Try.run( () -> {
-                                    dis.close();
-                                    successMetrics.increment();
-                                } ) ) );
-                            } else {
-                                try {
-                                    Result<Object, Throwable> r = Result.success( RemoteObjectCodec.readObjectWithSize( dis ) );
-                                    successMetrics.increment();
-                                    return r;
-                                } finally {
-                                    dis.close();
-                                }
-                            }
-                        }
-                    } catch( Exception e ) {
-                        dis.close();
-                        return Result.failure( e );
+                    Result<Object, Throwable> result = codec.readResponse( inputStream, method );
+                    if( !result.isSuccess() ) {
+                        errorMetrics.increment();
+                        return result;
                     }
+                    if( result.successValue instanceof Stream<?> stream ) {
+                        return Result.success( oap.util.Stream.of( stream ).onClose( successMetrics::increment ) );
+                    }
+                    successMetrics.increment();
+                    return result;
                 } else {
+                    errorMetrics.increment();
                     RemoteInvocationException ex = new RemoteInvocationException( "invocation failed " + this + "#" + service + "@" + method.getName()
-                        + " code " + response.getStatus()
+                        + " code " + status
                         + " body '" + new String( inputStreamResponseListener.getInputStream().readAllBytes(), StandardCharsets.UTF_8 ) + "'"
                         + " message '" + response.getReason() + "'" );
 
@@ -210,26 +189,28 @@ public final class RemoteInvocationHandler implements InvocationHandler {
 
                 return Result.failure( e );
             } catch( ExecutionException e ) {
+                errorMetrics.increment();
                 return Result.failure( e.getCause() );
             } catch( Throwable e ) {
+                errorMetrics.increment();
                 return Result.failure( e );
             }
 
         } catch( Exception e ) {
+            errorMetrics.increment();
             return Result.failure( e );
         }
     }
 
-    @SneakyThrows
-    private byte[] getInvocation( Method method, List<RemoteInvocation.Argument> arguments ) {
+    private boolean isCodecContentType( String contentType ) {
+        return RemoteCodecs.mediaType( codec.contentType() ).equals( RemoteCodecs.mediaType( contentType ) );
+    }
 
+    private byte[] getInvocation( Method method, Object[] args ) throws IOException {
         Reference reference = ServiceKernelCommand.INSTANCE.reference( service, null );
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        try( DataOutputStream out = new DataOutputStream( baos ) ) {
-            out.writeInt( RemoteInvocation.VERSION );
-            RemoteObjectCodec.writeObjectWithSize( out, new RemoteInvocation( reference.toString(), method.getName(), arguments ) );
-        }
+        codec.writeRequest( baos, reference.toString(), method, args );
 
         return baos.toByteArray();
     }
@@ -237,45 +218,5 @@ public final class RemoteInvocationHandler implements InvocationHandler {
     @Override
     public String toString() {
         return "source:" + source + " -> remote:" + service + "@" + uri;
-    }
-
-    private static class ChainIterator implements Iterator<Object> {
-        private final DataInputStream dis;
-        private Object obj;
-        private boolean end;
-
-        ChainIterator( DataInputStream dis ) {
-            this.dis = dis;
-            obj = null;
-            end = false;
-        }
-
-        @SneakyThrows
-        @Override
-        public boolean hasNext() {
-            if( end ) return false;
-
-            if( obj != null ) return true;
-
-            boolean b = dis.readBoolean();
-            if( b ) {
-                obj = RemoteObjectCodec.readObjectWithSize( dis );
-            } else {
-                end = true;
-                obj = null;
-                dis.close();
-            }
-
-            return obj != null;
-        }
-
-        @SneakyThrows
-        @Override
-        public Object next() {
-            Object o = obj;
-            obj = null;
-            hasNext();
-            return o;
-        }
     }
 }

@@ -1,0 +1,12 @@
+name = oap-module-with-missing-codec
+
+services {
+  remote-client {
+    implementation = oap.application.remote.RemoteClient
+    remote {
+      url = "http://localhost/remote/"
+      name = <modules.oap-module-with-missing-codec.remote-client>
+      codec = capnproto
+    }
+  }
+}

@@ -81,6 +81,8 @@ Services implementing `Runnable` can be scheduled via `supervision.schedule = tr
 | Module                     | Role                                                                                      |
 |----------------------------|-------------------------------------------------------------------------------------------|
 | `oap-application`          | `Kernel` (IoC container), `ApplicationConfiguration`, service lifecycle                   |
+| `oap-application-remote-capnproto` | Optional remoting codec `capnproto` (language independent, schema `remote.capnp`) |
+| `oap-application-remote-flatbuffers` | Optional remoting codec `flatbuffers` (language independent, schema `remote.fbs`) |
 | `oap-stdlib`               | Core utilities, JSON/HOCON binder, reflection, collections                                |
 | `oap-stdlib-test`          | `KernelFixture`, `TestDirectoryFixture`, `Asserts`, `Ports` — test infrastructure         |
 | `oap-http`                 | Undertow-based `NioHttpServer` (port 8080 http, 8081 httpprivate by default)              |
@@ -97,6 +99,10 @@ Services implementing `Runnable` can be scheduled via `supervision.schedule = tr
 | `oap-mcp`                  | `McpService` (SSE transport provider), `McpWS` (secured HTTP endpoint), `@McpTool`/`@McpPrompt`/`@McpToolParam`/`@McpPromptParam` annotations |
 | `oap-mcp-admin`            | `McpLog` — MCP tools/prompts wrapping `LogWS` log-level management; `McpJPath` — MCP tools/prompts wrapping `JPathWS` for kernel service discovery and JPath queries |
 | `oap-mcp-testing`          | Integration tests: `KernelFixture` + `HttpClientSseClientTransport` + API key auth        |
+
+### Remoting (`oap-remote`)
+
+A service implemented by an interface with a `remote { url, name, timeout, codec }` block is a proxy to a service of another Kernel (`POST /remote/` on `httpprivate`). `codec` is `java` (default, Java serialization), `capnproto` or `flatbuffers`; the last two need the `oap-application-remote-*` dependency, accept only generated Cap'n Proto/FlatBuffers types (no overloads) and are language independent: `remote.capnp`/`remote.fbs` are the contract for clients in other languages. Codecs implement `oap.application.remote.RemoteCodec` (`ServiceLoader`). Protocol: `oap-application/README-remote.md`.
 
 ### Web Services (`oap-ws`)
 

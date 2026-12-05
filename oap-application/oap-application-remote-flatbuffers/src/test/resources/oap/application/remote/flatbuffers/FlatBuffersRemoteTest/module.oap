@@ -1,0 +1,21 @@
+name = flatbuffers-remoting
+dependsOn = [
+  oap
+  oap-http
+  oap-remote
+]
+
+services {
+  point-service {
+    implementation = oap.application.remote.flatbuffers.PointServiceImpl
+  }
+
+  point-client {
+    implementation = oap.application.remote.flatbuffers.PointService
+    remote {
+      url = "http://localhost/remote/"
+      name = <modules.flatbuffers-remoting.point-service>
+      codec = flatbuffers
+    }
+  }
+}

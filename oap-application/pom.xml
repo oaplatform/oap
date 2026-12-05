@@ -15,6 +15,8 @@
         <module>oap-application-cli</module>
         <module>oap-application-annotation</module>
         <module>oap-application</module>
+        <module>oap-application-remote-capnproto</module>
+        <module>oap-application-remote-flatbuffers</module>
         <module>oap-application-test</module>
     </modules>
 </project>

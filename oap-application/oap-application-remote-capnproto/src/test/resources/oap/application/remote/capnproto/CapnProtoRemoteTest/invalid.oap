@@ -1,0 +1,12 @@
+name = capnproto-invalid-remoting
+
+services {
+  invalid-client {
+    implementation = "oap.application.remote.capnproto.CapnProtoRemoteCodecTest$InvalidService"
+    remote {
+      url = "http://localhost/remote/"
+      name = <modules.capnproto-invalid-remoting.invalid-client>
+      codec = capnproto
+    }
+  }
+}
