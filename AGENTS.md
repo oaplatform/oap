@@ -18,6 +18,8 @@ mvn install -pl oap-ws/oap-ws
 mvn deploy
 ```
 
+**Version bump:** every new PR (MR) increments the patch version of `oap.project.version` in the root `pom.xml` (e.g. `25.15.10` → `25.15.11`), once per PR, relative to the version on `master`. It is the only place to change: all modules use `${oap.project.version}`.
+
 Tests use **TestNG**. The Maven parent POM is `java-convention`. The repository is `https://maven.xenoss.net/repository/oap-maven/`.
 
 **Run tests via `intellij*` MCP tools** (e.g. `mcp__intellij__execute_run_configuration`), not `mvn test`.
