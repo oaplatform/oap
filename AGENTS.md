@@ -4,25 +4,44 @@ This file provides guidance to AI coding agents when working with code in this r
 
 ## Build Commands
 
+The build is Gradle (Kotlin DSL). On Windows use `gradlew.bat`.
+
 ```bash
-# Build the entire project
-mvn install
+# Build the entire project (compile, checkstyle, tests, jars)
+./gradlew build
 
 # Build and skip tests
-mvn install -DskipTests
+./gradlew build -x test
 
-# Build a single module
-mvn install -pl oap-ws/oap-ws
+# Build a single module (Gradle project name = artifactId)
+./gradlew :oap-ws:build
 
-# Publish to repository
-mvn deploy
+# Install to ~/.m2 / publish to the repository
+./gradlew publishToMavenLocal
+./gradlew publish -Poap.repository.user=... -Poap.repository.password=...
+
+# Regenerate an ANTLR parser (oap-jpath, oap-template, oap-application-cli)
+./gradlew :oap-jpath:generateAntlr
+
+# TeamCity: set the build number and the oap.project.version / oap.project.version.branch parameters
+# (branch from the current git checkout; fails on detached HEAD)
+./gradlew teamcityVersion -Pbuild.counter=%build.counter%
+
+# TeamCity: publish a branch build under its branch version (-P overrides gradle.properties)
+./gradlew publish -Pversion=%oap.project.version.branch%
 ```
 
-**Version bump:** every new PR (MR) increments the patch version of `oap.project.version` in the root `pom.xml` (e.g. `25.15.10` → `25.15.11`), once per PR, relative to the version on `master`. It is the only place to change: all modules use `${oap.project.version}`.
+Build layout:
+- `settings.gradle.kts` — the module list; modules are flat Gradle projects, `projectDir` points into the nested directories.
+- `gradle/libs.versions.toml` — all dependency versions (the former `oap.deps.*` properties and the `oap-dependencies` BOM).
+- `build-logic/` — convention plugins `oap.java-convention` (Java 25, lombok, interp4j, TestNG, checkstyle, publishing; the former parent POM `oap.maven`) and `oap.antlr-convention`.
+- A module `README.md` is packed into its jar as `META-INF/ai/<artifactId>.md`.
 
-Tests use **TestNG**. The Maven parent POM is `java-convention`. The repository is `https://maven.xenoss.net/repository/oap-maven/`.
+**Version bump:** every new PR (MR) increments the patch version of `version` in the root `gradle.properties` (e.g. `25.16.0` → `25.16.1`), once per PR, relative to the version on `master`. It is the only place to change.
 
-**Run tests via `intellij*` MCP tools** (e.g. `mcp__intellij__execute_run_configuration`), not `mvn test`.
+Tests use **TestNG**. Failing tests do not fail the build by default (as Maven `testFailureIgnore`); use `-Poap.test.failOnError=true` to fail on red tests. The repository is `https://maven.xenoss.net/repository/oap-maven/`.
+
+**Run tests via `intellij*` MCP tools** (e.g. `mcp__intellij__execute_run_configuration`) or `./gradlew :<module>:test --tests <class>`.
 
 ## Code Search
 
@@ -95,14 +114,13 @@ Services implementing `Runnable` can be scheduled via `supervision.schedule = tr
 | `oap-statsdb`              | Statistics database                                                                       |
 | `oap-mail`                 | Email via SMTP and SendGrid                                                               |
 | `oap-jpath`                | JPath expression language for JSON/object navigation                                      |
-| `oap-maven-plugin`         | Maven plugins: `oap.copy`, `oap.startup-scripts`, `oap.dictionary` — build-time code generation and packaging |
 | `oap-mcp`                  | `McpService` (SSE transport provider), `McpWS` (secured HTTP endpoint), `@McpTool`/`@McpPrompt`/`@McpToolParam`/`@McpPromptParam` annotations |
 | `oap-mcp-admin`            | `McpLog` — MCP tools/prompts wrapping `LogWS` log-level management; `McpJPath` — MCP tools/prompts wrapping `JPathWS` for kernel service discovery and JPath queries |
 | `oap-mcp-testing`          | Integration tests: `KernelFixture` + `HttpClientSseClientTransport` + API key auth        |
 
 ### Remoting (`oap-remote`)
 
-A service implemented by an interface with a `remote { url, name, timeout, codec }` block is a proxy to a service of another Kernel (`POST /remote/` on `httpprivate`). `codec` is `java` (default, Java serialization), `capnproto` or `flatbuffers`; the last two need the `oap-application-remote-*` dependency, accept only generated Cap'n Proto/FlatBuffers types (no overloads) and are language independent: `remote.capnp`/`remote.fbs` are the contract for clients in other languages. Codecs implement `oap.application.remote.RemoteCodec` (`ServiceLoader`). Protocol: `oap-application/README-remote.md`.
+A service implemented by an interface with a `remote { url, name, timeout, codec }` block is a proxy to a service of another Kernel (`POST /remote/` on `httpprivate`). `codec` is `java` (default, Java serialization), `capnproto` or `flatbuffers`; the last two need the `oap-application-remote-*` dependency, accept only generated Cap'n Proto/FlatBuffers types (no overloads) and are language independent: `remote.capnp`/`remote.fbs` are the contract for clients in other languages. Codecs implement `oap.application.remote.RemoteCodec` (`ServiceLoader`). Protocol: `oap-application/oap-application/README-remote.md`.
 
 ### Web Services (`oap-ws`)
 

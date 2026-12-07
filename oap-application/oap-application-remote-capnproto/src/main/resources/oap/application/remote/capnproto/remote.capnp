@@ -1,6 +1,6 @@
 # oap-remote Cap'n Proto protocol v1.
 #
-# Normative description: oap-application/README-remote.md
+# Normative description: oap-application/oap-application/README-remote.md
 #
 # Transport: HTTP POST to the remoting context (default "/remote/" on the "httpprivate" port),
 #   Content-Type: application/x-oap-remote-capnproto (request and response).

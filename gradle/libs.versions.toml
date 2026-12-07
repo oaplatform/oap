@@ -1,0 +1,232 @@
+# Versions of the former parent POM oap:oap.maven / BOM oap:oap-dependencies (25.3.0)
+# plus the former oap.deps.* properties of this repository.
+# The "oap-bom" bundle is applied as dependency constraints to every module (like Maven dependencyManagement).
+
+[versions]
+java = "25"
+gradle-checkstyle = "10.24.0"
+lombok = "1.18.46"
+interp4j = "2.0.0_jre21"
+
+# oap-dependencies BOM
+gson = "2.13.2"
+commons-lang3 = "3.20.0"
+commons-math3 = "3.6.1"
+commons-io = "2.21.0"
+commons-collections4 = "4.5.0"
+commons-text = "1.15.0"
+commons-compress = "1.28.0"
+commons-codec = "1.20.0"
+commons-configuration2 = "2.13.0"
+commons-exec = "1.6.0"
+commons-csv = "1.14.1"
+commons-net = "3.12.0"
+joda-time = "2.14.0"
+logback = "1.5.21"
+slf4j = "2.0.17"
+guava = "33.5.0-jre"
+testng = "7.11.0"
+assertj = "3.27.6"
+micrometer = "1.16.1"
+awssdk = "2.40.5"
+aws-crt = "0.40.3"
+velocity = "2.4.1"
+
+# oap
+oap-config = "25.1.3"
+oap-teamcity = "25.0.0"
+
+jackson = "3.2.4"
+jackson-annotations = "2.22"
+bson4jackson = "3.2.0"
+json-unit = "6.4.1"
+
+localstack = "1.21.4"
+mockito = "5.18.0"
+byte-buddy = "1.17.6"
+testcontainers = "2.0.5"
+
+apache-httpcore = "4.4.16"
+apache-httpclient = "4.5.14"
+apache-httpasyncclient = "4.1.5"
+apache-httpmime = "4.5.14"
+awssdk-apache5-client = "2.50.2"
+commons-pool2 = "2.12.1"
+
+ftpserver = "1.2.0"
+jcifs-ng = "2.1.10"
+jol = "0.17"
+fastutil = "8.5.12"
+quartz = "2.3.2"
+aircompressor = "0.25"
+lz4-java = "1.10.2"
+zstd-jni = "1.5.5-11"
+guava-retrying = "3.0.3"
+javax-activation = "1.1.1"
+plexus-utils = "4.0.2"
+antlr = "4.13.0"
+asm = "9.8"
+undertow = "2.4.4.Final"
+affinity = "3.23.3"
+javax-mail = "1.6.2"
+dnsjava = "3.6.4"
+jetty = "12.1.6"
+hivemq-mqtt-client = "1.3.14"
+spotbugs = "4.9.8"
+netty = "4.2.9.Final"
+mcp = "1.1.3"
+
+# Versions Maven "nearest wins" resolved for transitive dependencies (Gradle would pick the highest).
+# Global ones are in the maven-mediated bundle; per-module ones are applied with pinMavenMediated(...).
+commons-logging = "1.2"
+jna = "5.5.0"
+wildfly-common = "1.5.4.Final"
+netty-hivemq = "4.1.133.Final"
+netty-awssdk = "4.1.126.Final"
+
+# oap-storage
+mongodb-driver = "5.4.0"
+flamingock = "1.4.5"
+mongo-java-server = "1.47.0"
+
+# oap-ws
+nimbus-jose-jwt = "10.10"
+javassist = "3.29.2-GA"
+totp = "1.0"
+swagger = "3.0.0"
+
+# oap-application remote codecs
+capnproto = "0.1.16"
+flatbuffers = "25.2.10"
+
+[libraries]
+lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
+interp4j-core = { module = "dev.khbd.interp4j:interp4j-core", version.ref = "interp4j" }
+interp4j-processor = { module = "dev.khbd.interp4j:interp4j-processor", version.ref = "interp4j" }
+
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons-lang3" }
+commons-math3 = { module = "org.apache.commons:commons-math3", version.ref = "commons-math3" }
+commons-io = { module = "commons-io:commons-io", version.ref = "commons-io" }
+commons-collections4 = { module = "org.apache.commons:commons-collections4", version.ref = "commons-collections4" }
+commons-text = { module = "org.apache.commons:commons-text", version.ref = "commons-text" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
+commons-codec = { module = "commons-codec:commons-codec", version.ref = "commons-codec" }
+commons-configuration2 = { module = "org.apache.commons:commons-configuration2", version.ref = "commons-configuration2" }
+commons-exec = { module = "org.apache.commons:commons-exec", version.ref = "commons-exec" }
+commons-csv = { module = "org.apache.commons:commons-csv", version.ref = "commons-csv" }
+commons-net = { module = "commons-net:commons-net", version.ref = "commons-net" }
+joda-time = { module = "joda-time:joda-time", version.ref = "joda-time" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+logback-core = { module = "ch.qos.logback:logback-core", version.ref = "logback" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+testng = { module = "org.testng:testng", version.ref = "testng" }
+assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+micrometer-core = { module = "io.micrometer:micrometer-core", version.ref = "micrometer" }
+micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version.ref = "micrometer" }
+micrometer-prometheus-simpleclient = { module = "io.micrometer:micrometer-registry-prometheus-simpleclient", version.ref = "micrometer" }
+awssdk-s3 = { module = "software.amazon.awssdk:s3", version.ref = "awssdk" }
+awssdk-transfer-manager = { module = "software.amazon.awssdk:s3-transfer-manager", version.ref = "awssdk" }
+awssdk-cognitoidentity = { module = "software.amazon.awssdk:cognitoidentity", version.ref = "awssdk" }
+awssdk-cognitoidentityprovider = { module = "software.amazon.awssdk:cognitoidentityprovider", version.ref = "awssdk" }
+awssdk-secretsmanager = { module = "software.amazon.awssdk:secretsmanager", version.ref = "awssdk" }
+awssdk-route53 = { module = "software.amazon.awssdk:route53", version.ref = "awssdk" }
+aws-crt = { module = "software.amazon.awssdk.crt:aws-crt", version.ref = "aws-crt" }
+velocity-engine-core = { module = "org.apache.velocity:velocity-engine-core", version.ref = "velocity" }
+
+oap-config = { module = "oap:config", version.ref = "oap-config" }
+oap-teamcity = { module = "oap:oap-teamcity", version.ref = "oap-teamcity" }
+
+jackson-bom = { module = "tools.jackson:jackson-bom", version.ref = "jackson" }
+jackson-core = { module = "tools.jackson.core:jackson-core", version.ref = "jackson" }
+jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
+jackson-dataformat-yaml = { module = "tools.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
+jackson-dataformat-xml = { module = "tools.jackson.dataformat:jackson-dataformat-xml", version.ref = "jackson" }
+jackson-datatype-joda = { module = "tools.jackson.datatype:jackson-datatype-joda", version.ref = "jackson" }
+jackson-module-afterburner = { module = "tools.jackson.module:jackson-module-afterburner", version.ref = "jackson" }
+jackson-annotations = { module = "com.fasterxml.jackson.core:jackson-annotations", version.ref = "jackson-annotations" }
+bson4jackson = { module = "de.undercouch:bson4jackson", version.ref = "bson4jackson" }
+json-unit-assertj = { module = "net.javacrumbs.json-unit:json-unit-assertj", version.ref = "json-unit" }
+
+mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+byte-buddy = { module = "net.bytebuddy:byte-buddy", version.ref = "byte-buddy" }
+testcontainers-core = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+testcontainers-localstack = { module = "org.testcontainers:localstack", version.ref = "localstack" }
+
+apache-httpcore = { module = "org.apache.httpcomponents:httpcore", version.ref = "apache-httpcore" }
+apache-httpcorenio = { module = "org.apache.httpcomponents:httpcore-nio", version.ref = "apache-httpcore" }
+apache-httpclient = { module = "org.apache.httpcomponents:httpclient", version.ref = "apache-httpclient" }
+apache-httpasyncclient = { module = "org.apache.httpcomponents:httpasyncclient", version.ref = "apache-httpasyncclient" }
+apache-httpmime = { module = "org.apache.httpcomponents:httpmime", version.ref = "apache-httpmime" }
+awssdk-apache5-client = { module = "software.amazon.awssdk:apache5-client", version.ref = "awssdk-apache5-client" }
+commons-pool2 = { module = "org.apache.commons:commons-pool2", version.ref = "commons-pool2" }
+
+ftpserver-core = { module = "org.apache.ftpserver:ftpserver-core", version.ref = "ftpserver" }
+jcifs-ng = { module = "eu.agno3.jcifs:jcifs-ng", version.ref = "jcifs-ng" }
+jol-core = { module = "org.openjdk.jol:jol-core", version.ref = "jol" }
+fastutil = { module = "it.unimi.dsi:fastutil", version.ref = "fastutil" }
+quartz = { module = "org.quartz-scheduler:quartz", version.ref = "quartz" }
+aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }
+lz4-java = { module = "at.yawk.lz4:lz4-java", version.ref = "lz4-java" }
+zstd-jni = { module = "com.github.luben:zstd-jni", version.ref = "zstd-jni" }
+guava-retrying3 = { module = "io.github.itning:guava-retrying3", version.ref = "guava-retrying" }
+javax-activation = { module = "javax.activation:activation", version.ref = "javax-activation" }
+plexus-utils = { module = "org.codehaus.plexus:plexus-utils", version.ref = "plexus-utils" }
+antlr4-runtime = { module = "org.antlr:antlr4-runtime", version.ref = "antlr" }
+antlr4-tool = { module = "org.antlr:antlr4", version.ref = "antlr" }
+asm-core = { module = "org.ow2.asm:asm", version.ref = "asm" }
+asm-tree = { module = "org.ow2.asm:asm-tree", version.ref = "asm" }
+asm-analysis = { module = "org.ow2.asm:asm-analysis", version.ref = "asm" }
+undertow-core = { module = "io.undertow:undertow-core", version.ref = "undertow" }
+affinity = { module = "net.openhft:affinity", version.ref = "affinity" }
+javax-mail = { module = "com.sun.mail:javax.mail", version.ref = "javax-mail" }
+dnsjava = { module = "dnsjava:dnsjava", version.ref = "dnsjava" }
+jetty-client = { module = "org.eclipse.jetty:jetty-client", version.ref = "jetty" }
+jetty-compression-gzip = { module = "org.eclipse.jetty.compression:jetty-compression-gzip", version.ref = "jetty" }
+jetty-compression-brotli = { module = "org.eclipse.jetty.compression:jetty-compression-brotli", version.ref = "jetty" }
+jetty-compression-zstandard = { module = "org.eclipse.jetty.compression:jetty-compression-zstandard", version.ref = "jetty" }
+hivemq-mqtt-client = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq-mqtt-client" }
+spotbugs-annotations = { module = "com.github.spotbugs:spotbugs-annotations", version.ref = "spotbugs" }
+netty-common = { module = "io.netty:netty-common", version.ref = "netty" }
+netty-transport = { module = "io.netty:netty-transport", version.ref = "netty" }
+netty-buffer = { module = "io.netty:netty-buffer", version.ref = "netty" }
+netty-handler = { module = "io.netty:netty-handler", version.ref = "netty" }
+mcp-core = { module = "io.modelcontextprotocol.sdk:mcp-core", version.ref = "mcp" }
+mcp-json-jackson3 = { module = "io.modelcontextprotocol.sdk:mcp-json-jackson3", version.ref = "mcp" }
+
+mongodb-driver-sync = { module = "org.mongodb:mongodb-driver-sync", version.ref = "mongodb-driver" }
+flamingock-community = { module = "io.flamingock:flamingock-community", version.ref = "flamingock" }
+flamingock-processor = { module = "io.flamingock:flamingock-processor", version.ref = "flamingock" }
+mongo-java-server = { module = "de.bwaldvogel:mongo-java-server", version.ref = "mongo-java-server" }
+
+nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus-jose-jwt" }
+javassist = { module = "org.javassist:javassist", version.ref = "javassist" }
+totp = { module = "de.taimos:totp", version.ref = "totp" }
+swagger-core = { module = "io.swagger.core.v3:swagger-core", version.ref = "swagger" }
+
+capnproto-runtime = { module = "org.capnproto:runtime", version.ref = "capnproto" }
+flatbuffers-java = { module = "com.google.flatbuffers:flatbuffers-java", version.ref = "flatbuffers" }
+
+wildfly-common = { module = "org.wildfly.common:wildfly-common", version.ref = "wildfly-common" }
+awssdk-annotations = { module = "software.amazon.awssdk:annotations", version.ref = "awssdk" }
+awssdk-http-client-spi = { module = "software.amazon.awssdk:http-client-spi", version.ref = "awssdk" }
+awssdk-metrics-spi = { module = "software.amazon.awssdk:metrics-spi", version.ref = "awssdk" }
+awssdk-utils = { module = "software.amazon.awssdk:utils", version.ref = "awssdk" }
+
+[bundles]
+# former oap:oap-dependencies BOM
+oap-bom = [
+    "gson", "commons-lang3", "commons-math3", "commons-io", "commons-collections4", "commons-text",
+    "commons-compress", "commons-codec", "commons-configuration2", "commons-exec", "commons-csv", "commons-net",
+    "joda-time", "logback-classic", "logback-core", "slf4j-api", "guava", "testng", "assertj-core",
+    "micrometer-core", "micrometer-registry-prometheus", "micrometer-prometheus-simpleclient",
+    "awssdk-s3", "awssdk-transfer-manager", "awssdk-cognitoidentity", "awssdk-cognitoidentityprovider",
+    "awssdk-secretsmanager", "awssdk-route53", "aws-crt", "velocity-engine-core", "interp4j-core", "lombok",
+]
+
+# Pinned for resolution only (not published): the versions Maven "nearest wins" mediation selected.
+# Downstream Maven projects resolve the published POMs the same way, so tests run with what production gets.
+maven-mediated = [
+    "zstd-jni", "wildfly-common", "awssdk-annotations", "awssdk-http-client-spi", "awssdk-metrics-spi", "awssdk-utils",
+]

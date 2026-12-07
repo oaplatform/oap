@@ -29,7 +29,17 @@ client.preStart();  // runs migrations
 
 Flamingock discovers changes **at compile time**. Every module that contains changes needs:
 
-1. the annotation processor (keep the parent's processors with `combine.children="append"`):
+1. the annotation processor.
+
+Gradle:
+
+```kotlin
+dependencies {
+    annotationProcessor("io.flamingock:flamingock-processor:<flamingock version>")
+}
+```
+
+Maven (keep the parent's processors with `combine.children="append"`):
 
 ```xml
 <plugin>

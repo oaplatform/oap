@@ -46,7 +46,7 @@ The annotation lives in the `oap-ws-openapi-annotations` module.
 
 ## Usage
 
-This module is a library. Use `oap-ws-openapi-ws` to serve the spec at runtime, or `oap-ws-openapi-maven-plugin` to generate it at build time.
+This module is a library. Use `oap-ws-openapi-ws` to serve the spec at runtime; to generate it at build time, call the generator from a build task.
 
 To use the generator programmatically:
 

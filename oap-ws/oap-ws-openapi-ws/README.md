@@ -113,4 +113,4 @@ Each operation lists the error responses it can return, such as `400` from a `Va
 
 Use `oap-ws-openapi-ws` for public APIs; use `oap-ws-api-ws` for lightweight internal introspection.
 
-For **build-time** spec generation, use `oap-ws-openapi-maven-plugin` instead.
+For **build-time** spec generation, use the `oap-ws-openapi` generator from a build task.
