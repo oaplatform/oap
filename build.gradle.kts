@@ -5,7 +5,7 @@ import java.util.Properties
  *
  *   ./gradlew teamcityVersion -Pbuild.counter=%build.counter%
  *
- * master:   oap.project.version.branch = <version>,                       buildNumber = <version>-<counter>
+ * master:   oap.project.version.branch = <version>,                       buildNumber = <version>
  * <branch>: oap.project.version.branch = <version>-<branch>-<counter>,    buildNumber = <version>-<branch>-<counter>
  */
 tasks.register( "teamcityVersion" ) {
@@ -45,7 +45,8 @@ tasks.register( "teamcityVersion" ) {
 
         println( "##teamcity[setParameter name='oap.project.name' value='${escape( projectName )}']" )
         println( "##teamcity[setParameter name='$projectName.project.version' value='${escape( version )}']" )
-        println( "##teamcity[setParameter name='oap.project.version.branch' value='${escape( "$version$branchSuffix$counterSuffix" )}']" )
-        println( "##teamcity[buildNumber '${escape( "$version$branchSuffix-$counter" )}']" )
+        val branchVersion = "$version$branchSuffix$counterSuffix"
+        println( "##teamcity[setParameter name='oap.project.version.branch' value='${escape( branchVersion )}']" )
+        println( "##teamcity[buildNumber '${escape( branchVersion )}']" )
     }
 }
