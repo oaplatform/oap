@@ -23,3 +23,5 @@ kotlinc.xml
 /.idea
 /codemr/*
 /.claude
+.gradle/
+.kotlin/

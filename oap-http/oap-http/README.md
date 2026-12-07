@@ -20,6 +20,21 @@ services {
 }
 ```
 
+```java
+public class MyHandler implements HttpHandler {
+    public MyHandler( NioHttpServer server ) {
+        server.bind( "/api/hello", this );
+    }
+
+    @Override
+    public void handleRequest( HttpServerExchange exchange ) {
+        exchange.responseBody( "hello" );
+    }
+}
+```
+
+The endpoint is available at `GET http://localhost:8080/api/hello`.
+
 Override server parameters in `application.conf`:
 
 ```hocon
