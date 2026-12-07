@@ -22,7 +22,22 @@ public class MailQueuePersistenceMemory implements MailQueuePersistence {
 
     @Override
     public void add( Message message ) {
-        queue.add( message );
+        addIfAbsent( message );
+    }
+
+    protected synchronized boolean addIfAbsent( Message message ) {
+        for( Message m : queue ) {
+            if( m.id.equals( message.id ) ) {
+                log.debug( "message {} is already queued", message.id );
+                return false;
+            }
+        }
+        return queue.add( message );
+    }
+
+    @Override
+    public void update( Message message ) {
+        // the queue holds the same instance
     }
 
     @Override

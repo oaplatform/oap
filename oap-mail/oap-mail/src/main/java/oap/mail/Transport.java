@@ -26,4 +26,15 @@ package oap.mail;
 
 public interface Transport {
     void send( Message message );
+
+    /**
+     * Sends the message.
+     *
+     * @return the last server response (e.g. the SMTP reply carrying the provider queue id), {@code null} if unknown
+     * @throws MailException with {@link MailException#permanent} = {@code true} when retrying will not help
+     */
+    default String deliver( Message message ) {
+        send( message );
+        return null;
+    }
 }

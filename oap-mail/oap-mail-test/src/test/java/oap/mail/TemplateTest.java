@@ -28,7 +28,10 @@ package oap.mail;
 import org.testng.annotations.Test;
 
 import static oap.mail.Template.Type.TEXT;
+import static oap.mail.Template.Type.XML;
 import static oap.mail.test.MessageAssertion.assertMessage;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TemplateTest {
 
@@ -66,6 +69,47 @@ public class TemplateTest {
         Message message = template.buildMessage();
         assertMessage( message )
             .hasBody( "pub" );
+    }
+
+    @Test
+    public void lenientKeepsUnresolvedReference() {
+        Template template = new Template( TEXT, "--subject--\nsubj\n--body--\nhello $missing" );
+        assertMessage( template.buildMessage() )
+            .hasBody( "hello $missing" );
+    }
+
+    @Test
+    public void strictRejectsUnresolvedReference() {
+        Template template = new Template( TEXT, "--subject--\nsubj\n--body--\nhello $missing" ).strict();
+        assertThatThrownBy( template::buildMessage ).isInstanceOf( MailException.class );
+    }
+
+    @Test
+    public void strictResolvedReference() {
+        Template template = new Template( TEXT, "--subject--\nsubj\n--body--\nhello $name" ).strict();
+        template.bind( "name", "Tom" );
+        assertMessage( template.buildMessage() )
+            .hasBody( "hello Tom" );
+    }
+
+    @Test
+    public void escape() {
+        Template template = new Template( XML, """
+            <?xml version="1.1"?>
+            <message>
+            <subject>Hi $name</subject>
+            <plain-text>Hello $name</plain-text>
+            <body type="text/html"><![CDATA[<p title="$name">Hello $name</p>]]></body>
+            </message>
+            """ ).escape();
+        template.bind( "name", "<b>Tom & \"Jerry's\"</b>" );
+
+        Message message = template.buildMessage();
+
+        assertThat( message.subject ).isEqualTo( "Hi <b>Tom & \"Jerry's\"</b>" );
+        assertThat( message.plainText ).isEqualTo( "Hello <b>Tom & \"Jerry's\"</b>" );
+        assertThat( message.body ).isEqualTo(
+            "<p title=\"&lt;b&gt;Tom &amp; &quot;Jerry&#39;s&quot;&lt;/b&gt;\">Hello &lt;b&gt;Tom &amp; &quot;Jerry&#39;s&quot;&lt;/b&gt;</p>" );
     }
 
     public static class Bean {

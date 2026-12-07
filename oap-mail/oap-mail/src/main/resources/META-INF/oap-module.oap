@@ -11,6 +11,10 @@ services {
     implementation = oap.mail.SmtpTransport
     parameters {
       authenticator = <modules.this.oap-mail-password-authenticator>
+      connectionTimeout = 10s
+      timeout = 30s
+      writeTimeout = 30s
+      ssl = false
     }
   }
 
@@ -46,6 +50,9 @@ services {
       transport = <modules.this.oap-mail-transport>
       queue = <modules.this.oap-mail-queue>
       retryPeriod = 1m
+      maxAttempts = 0
+      maxRetryPeriod = 1h
+      listeners = []
     }
     supervision {
       supervise = true

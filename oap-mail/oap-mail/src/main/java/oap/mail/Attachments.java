@@ -74,8 +74,14 @@ public class Attachments {
 
     @Slf4j
     static class HtmlMimeMultipart extends MimeMultipart {
+        private final String rootType;
 
         HtmlMimeMultipart() {
+            this( "text/html" );
+        }
+
+        HtmlMimeMultipart( String rootType ) {
+            this.rootType = rootType;
             try {
                 this.setSubType( "related" );
             } catch( MessagingException e ) {
@@ -86,7 +92,7 @@ public class Attachments {
         public String getContentType() {
             try {
                 MimeType mt = new MimeType( super.getContentType() );
-                mt.setParameter( "type", "text/html" );
+                mt.setParameter( "type", rootType );
                 return mt.toString();
             } catch( MimeTypeParseException e ) {
                 log.warn( "Cannot get content type from: {}", super.getContentType(), e );

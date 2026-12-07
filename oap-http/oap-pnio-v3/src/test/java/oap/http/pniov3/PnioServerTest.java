@@ -8,13 +8,17 @@ import oap.util.Dates;
 import org.eclipse.jetty.client.HttpClient;
 import org.testng.annotations.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static oap.http.test.HttpAsserts.assertGet;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class PnioServerTest extends Fixtures {
     private final PortFixture fixture;
@@ -23,11 +27,13 @@ public class PnioServerTest extends Fixtures {
         fixture = fixture( new PortFixture() );
     }
 
-    @Test
+    @Test( timeOut = 60_000 )
     public void testRequestUndertow() throws Exception {
         int port = fixture.definePort( "test" );
 
-        try( ExecutorService threadPoolExecutor = Executors.newVirtualThreadPerTaskExecutor() ) {
+        // no try-with-resources: ExecutorService.close() waits for the tasks without a time limit
+        ExecutorService threadPoolExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
             try( HttpClient httpClient = OapHttpClient.customHttpClient().maxConnectionsPerDestination( 2000 ).build() ) {
                 httpClient.start();
 
@@ -44,8 +50,9 @@ public class PnioServerTest extends Fixtures {
 
                     long start = System.currentTimeMillis();
 
+                    List<Future<?>> futures = new ArrayList<>();
                     for( int i = 0; i < 20; i++ ) {
-                        threadPoolExecutor.execute( () -> {
+                        futures.add( threadPoolExecutor.submit( () -> {
                             try {
                                 assertGet( httpClient, "http://localhost:" + port + "/pnio?trace=true", Map.of(), Map.of() )
                                     .hasCode( Http.StatusCode.NO_CONTENT );
@@ -53,14 +60,16 @@ public class PnioServerTest extends Fixtures {
                             } catch( Exception e ) {
                                 errorCount.incrementAndGet();
                             }
-                        } );
+                        } ) );
                     }
+                    // the requests complete while the server is up
+                    for( Future<?> future : futures ) future.get( 30, TimeUnit.SECONDS );
 
                     System.out.println( "ok " + okCount.get() + " error " + errorCount.get() + " duration " + Dates.durationToString( System.currentTimeMillis() - start ) );
+                    assertThat( okCount.get() ).isEqualTo( 20 );
                 }
 
                 for( int i = 0; i < 20; i++ ) {
-//                    threadPoolExecutor.execute( () -> {
                     try {
                         assertGet( httpClient, "http://localhost:" + port + "/pnio?trace=true", Map.of(), Map.of() )
                             .hasCode( Http.StatusCode.NO_CONTENT );
@@ -68,11 +77,11 @@ public class PnioServerTest extends Fixtures {
                     } catch( Exception e ) {
                         errorCount.incrementAndGet();
                     }
-//                    } );
                 }
             }
-            threadPoolExecutor.shutdown();
-            threadPoolExecutor.awaitTermination( 20, TimeUnit.SECONDS );
+        } finally {
+            threadPoolExecutor.shutdownNow();
+            assertThat( threadPoolExecutor.awaitTermination( 20, TimeUnit.SECONDS ) ).isTrue();
         }
     }
 }

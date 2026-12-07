@@ -28,9 +28,12 @@ import oap.mail.Message;
 import oap.mail.test.MessageAssertion;
 import oap.storage.mongo.MongoFixture;
 import oap.testng.Fixtures;
+import oap.testng.SystemTimerFixture;
 import oap.util.Dates;
 import oap.util.Lists;
+import org.bson.Document;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeZone;
 import org.testng.annotations.Test;
 
 import static oap.mail.test.MessagesAssertion.assertMessages;
@@ -43,6 +46,7 @@ public class MailQueueMongoTest extends Fixtures {
 
     public MailQueueMongoTest() {
         mongoFixture = fixture( new MongoFixture() );
+        fixture( new SystemTimerFixture() );
     }
 
     @Test
@@ -60,6 +64,63 @@ public class MailQueueMongoTest extends Fixtures {
         assertMessages( queue2.messages() ).isEmpty();
         MailQueue queue3 = new MailQueue( new MailQueuePersistenceMongo( mongoFixture.client(), "mails" ) );
         assertMessages( queue3.messages() ).isEmpty();
+    }
+
+    @Test
+    public void idempotentAdd() {
+        MailQueuePersistenceMongo persistence = new MailQueuePersistenceMongo( mongoFixture.client(), "mails" );
+        Message message = new Message( "subj", "body", Lists.empty() );
+        persistence.add( message );
+        persistence.add( message );
+
+        assertThat( persistence.size() ).isEqualTo( 1 );
+        assertThat( new MailQueuePersistenceMongo( mongoFixture.client(), "mails" ) )
+            .extracting( m -> m.id )
+            .containsExactly( message.id );
+    }
+
+    @Test
+    public void updateSurvivesRestart() {
+        DateTime nextAttempt = new DateTime( 2026, 12, 7, 10, 1, DateTimeZone.UTC );
+        MailQueuePersistenceMongo persistence = new MailQueuePersistenceMongo( mongoFixture.client(), "mails" );
+        Message message = new Message( "subj", "body", Lists.empty() );
+        message.plainText = "plain";
+        message.headers.put( "X-Campaign", "c1" );
+        persistence.add( message );
+
+        message.attempts = 2;
+        message.nextAttempt = nextAttempt;
+        persistence.update( message );
+
+        MailQueuePersistenceMongo restarted = new MailQueuePersistenceMongo( mongoFixture.client(), "mails" );
+        assertThat( restarted ).singleElement().satisfies( m -> {
+            assertThat( m.id ).isEqualTo( message.id );
+            assertThat( m.attempts ).isEqualTo( 2 );
+            assertThat( m.nextAttempt.getMillis() ).isEqualTo( nextAttempt.getMillis() );
+            assertThat( m.plainText ).isEqualTo( "plain" );
+            assertThat( m.headers ).containsEntry( "X-Campaign", "c1" );
+        } );
+    }
+
+    @Test
+    public void legacyDocument() {
+        mongoFixture.client().getCollection( "mails" ).insertOne( Document.parse( """
+            { "_id": "legacy-id", "id": "legacy-id", "message": { "subject": "old", "body": "body" } }
+            """ ) );
+
+        MailQueuePersistenceMongo persistence = new MailQueuePersistenceMongo( mongoFixture.client(), "mails" );
+        Message message = persistence.iterator().next();
+        assertThat( message.id ).isEqualTo( "legacy-id" );
+        assertThat( message.subject ).isEqualTo( "old" );
+        assertThat( message.attempts ).isZero();
+        assertThat( message.nextAttempt ).isNull();
+
+        message.attempts = 1;
+        persistence.update( message );
+        assertThat( new MailQueuePersistenceMongo( mongoFixture.client(), "mails" ).iterator().next().attempts ).isEqualTo( 1 );
+
+        new MailQueue( persistence ).processing( accept() );
+        assertThat( persistence.size() ).isZero();
     }
 
     private MailQueue prepareQueue() {

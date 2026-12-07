@@ -1,0 +1,6 @@
+<?xml version="1.1"?>
+<message>
+	<subject>Tom &amp; Jerry</subject>
+	<plain-text>Hello, Tom &amp; Jerry &lt;3</plain-text>
+	<body type="text/html"><![CDATA[<p>Hello, Tom &amp; Jerry</p>]]></body>
+</message>

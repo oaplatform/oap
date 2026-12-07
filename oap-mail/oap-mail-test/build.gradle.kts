@@ -7,4 +7,6 @@ dependencies {
     api(project(":oap-mail-mongo"))
     api(project(":oap-stdlib-test"))
     api(project(":oap-storage-mongo-test"))
+
+    testImplementation(libs.greenmail)
 }
