@@ -15,6 +15,7 @@ import java.lang.reflect.Field;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -23,7 +24,6 @@ import java.util.function.Consumer;
 public class PnioController implements AutoCloseable {
     private static final VarHandle scheduler;
     private static final MethodHandle carrierThread;
-    private static final AtomicInteger threadCounter = new AtomicInteger();
 
     static {
         try {
@@ -47,7 +47,15 @@ public class PnioController implements AutoCloseable {
 
     public final int maxThreads;
     final ForkJoinPool forkJoinPool;
+    /**
+     * Virtual threads started on {@link #forkJoinPool} and not finished yet.
+     */
+    private final AtomicInteger threadCounter = new AtomicInteger();
     public volatile boolean done;
+    /**
+     * How long {@link #close()} waits for the running virtual threads, ms.
+     */
+    public long closeTimeout = 60_000;
 
     public PnioController( int parallelism, double maxThreadsMultiplicator ) {
         this( getForkJoinPoolParallelism( parallelism ), ( int ) ( getForkJoinPoolParallelism( parallelism ) * maxThreadsMultiplicator ) );
@@ -85,9 +93,34 @@ public class PnioController implements AutoCloseable {
         return forkJoinPoolParallelism;
     }
 
+    /**
+     * Rejects new tasks, waits up to {@link #closeTimeout} for the running virtual threads, then shuts the scheduler down.
+     * <p>
+     * A virtual thread that is parked (sleep, I/O, lock, monitor) when its scheduler is shut down can never be resumed:
+     * the JDK fails to resubmit it ({@code RejectedExecutionException} in {@code VirtualThread-unblocker}) and the thread
+     * is lost together with the monitors and locks it holds, which can hang unrelated threads. So if virtual threads are
+     * still running after {@link #closeTimeout}, the scheduler is not shut down: its idle carrier threads exit after
+     * the keep-alive time.
+     */
     @Override
     public void close() {
         done = true;
+
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos( closeTimeout );
+        while( threadCounter.get() > 0 && System.nanoTime() - deadline < 0 ) {
+            try {
+                Thread.sleep( 10 );
+            } catch( InterruptedException e ) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        int running = threadCounter.get();
+        if( running > 0 ) {
+            log.warn( "{} virtual thread(s) still running after {} ms: the scheduler is not shut down", running, closeTimeout );
+            return;
+        }
 
         Closeables.close( forkJoinPool );
     }
@@ -100,15 +133,27 @@ public class PnioController implements AutoCloseable {
             }
         }
 
-        Thread.Builder.OfVirtual ofVirtual = Thread.ofVirtual();
-        scheduler.set( ofVirtual, forkJoinPool );
-        ofVirtual.start( () -> {
-            threadCounter.incrementAndGet();
-            try {
-                task.run();
-            } finally {
-                threadCounter.decrementAndGet();
-            }
-        } );
+        // counted before the start and before the done check: close() sets done and then reads the counter,
+        // so either close() waits for this thread or this thread sees done
+        threadCounter.incrementAndGet();
+        if( done ) {
+            threadCounter.decrementAndGet();
+            rejected.accept( task );
+            return;
+        }
+        try {
+            Thread.Builder.OfVirtual ofVirtual = Thread.ofVirtual();
+            scheduler.set( ofVirtual, forkJoinPool );
+            ofVirtual.start( () -> {
+                try {
+                    task.run();
+                } finally {
+                    threadCounter.decrementAndGet();
+                }
+            } );
+        } catch( RejectedExecutionException e ) {
+            threadCounter.decrementAndGet();
+            rejected.accept( task );
+        }
     }
 }
