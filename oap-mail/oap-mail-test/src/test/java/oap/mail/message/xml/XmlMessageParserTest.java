@@ -29,25 +29,35 @@ import oap.mail.Message;
 import org.testng.annotations.Test;
 
 import static oap.testng.Asserts.contentOfTestResource;
-import static org.testng.Assert.assertEquals;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class XmlMessageParserTest {
     @Test
     public void parse() {
         Message message = new XmlMessageParser().parse( contentOfTestResource( getClass(), "simple.xmail" ) );
-        assertEquals( "subject", message.subject );
-        assertEquals( "body", message.body );
-        assertEquals( "text/plain", message.contentType );
+        assertThat( message.subject ).isEqualTo( "subject" );
+        assertThat( message.body ).isEqualTo( "body" );
+        assertThat( message.contentType ).isEqualTo( "text/plain" );
+        assertThat( message.plainText ).isNull();
     }
 
     @Test
     public void attachment() {
         Message message = new XmlMessageParser().parse( contentOfTestResource( getClass(), "text-attachment.xmail" ) );
-        assertEquals( "subject", message.subject );
-        assertEquals( "body", message.body );
-        assertEquals( 1, message.attachments.size() );
+        assertThat( message.subject ).isEqualTo( "subject" );
+        assertThat( message.body ).isEqualTo( "body" );
+        assertThat( message.attachments ).hasSize( 1 );
         Attachment attachment = message.attachments.get( 0 );
-        assertEquals( "text/plain", attachment.getContentType() );
-        assertEquals( "this is text attachment", attachment.getContent() );
+        assertThat( attachment.getContentType() ).isEqualTo( "text/plain" );
+        assertThat( attachment.getContent() ).isEqualTo( "this is text attachment" );
+    }
+
+    @Test
+    public void plainText() {
+        Message message = new XmlMessageParser().parse( contentOfTestResource( getClass(), "plain-text.xmail" ) );
+        assertThat( message.subject ).isEqualTo( "Tom & Jerry" );
+        assertThat( message.plainText ).isEqualTo( "Hello, Tom & Jerry <3" );
+        assertThat( message.body ).isEqualTo( "<p>Hello, Tom &amp; Jerry</p>" );
+        assertThat( message.contentType ).isEqualTo( "text/html" );
     }
 }

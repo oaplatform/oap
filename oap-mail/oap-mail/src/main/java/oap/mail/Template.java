@@ -41,10 +41,30 @@ public class Template {
     private final String content;
     private final Map<String, Object> parameters = new HashMap<>();
     private static final VelocityTemplateTransformer transformer = new VelocityTemplateTransformer();
+    /**
+     * A missing reference throws {@link MailException}: an unresolved placeholder is never sent.
+     */
+    public boolean strict;
+    /**
+     * XML/HTML-escapes every inserted value ({@code & < > " '}). Meant for {@code .xmail} templates:
+     * values stay escaped inside the CDATA HTML body, while the SAX parser decodes them back to raw text
+     * in {@code <subject>} and {@code <plain-text>}.
+     */
+    public boolean escape;
 
     public Template( Type type, String content ) {
         this.type = type;
         this.content = content;
+    }
+
+    public Template strict() {
+        this.strict = true;
+        return this;
+    }
+
+    public Template escape() {
+        this.escape = true;
+        return this;
     }
 
     public void bind( String name, Object value ) {

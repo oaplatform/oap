@@ -1,19 +1,22 @@
 package oap.mail.mongo;
 
+import com.mongodb.ErrorCategory;
+import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.Filters;
+import lombok.extern.slf4j.Slf4j;
 import oap.mail.MailQueuePersistence;
 import oap.mail.Message;
 import oap.reflect.TypeRef;
 import oap.storage.mongo.JsonCodec;
 import oap.storage.mongo.MongoClient;
-import oap.util.Cuid;
 import org.bson.codecs.configuration.CodecRegistries;
 import org.bson.codecs.configuration.CodecRegistry;
 
 import java.util.Iterator;
 
+@Slf4j
 public class MailQueuePersistenceMongo implements MailQueuePersistence {
     private final MongoCollection<MessageData> collection;
 
@@ -27,9 +30,22 @@ public class MailQueuePersistenceMongo implements MailQueuePersistence {
             .withCodecRegistry( codecRegistry );
     }
 
+    /**
+     * {@code _id} = {@link Message#id}: a duplicate is ignored.
+     */
     @Override
     public void add( Message message ) {
-        collection.insertOne( new MessageData( Cuid.UNIQUE.next(), message ) );
+        try {
+            collection.insertOne( new MessageData( message.id, message ) );
+        } catch( MongoWriteException e ) {
+            if( e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY ) throw e;
+            log.debug( "message {} is already queued", message.id );
+        }
+    }
+
+    @Override
+    public void update( Message message ) {
+        collection.replaceOne( Filters.eq( "_id", message.id ), new MessageData( message.id, message ) );
     }
 
     @Override
@@ -51,6 +67,8 @@ public class MailQueuePersistenceMongo implements MailQueuePersistence {
             @Override
             public Message next() {
                 messageData = iterator.next();
+                // documents written before Message.id existed have a random _id
+                messageData.message.id = messageData.id;
                 return messageData.message;
             }
 

@@ -28,30 +28,42 @@ import oap.mail.MailException;
 import oap.mail.Template;
 import org.apache.velocity.VelocityContext;
 import org.apache.velocity.app.VelocityEngine;
+import org.apache.velocity.app.event.EventCartridge;
+import org.apache.velocity.app.event.ReferenceInsertionEventHandler;
+import org.apache.velocity.context.Context;
 import org.apache.velocity.runtime.resource.loader.ClasspathResourceLoader;
 
 import java.io.StringWriter;
 import java.util.Map;
 
 import static org.apache.velocity.runtime.RuntimeConstants.RESOURCE_LOADER;
+import static org.apache.velocity.runtime.RuntimeConstants.RUNTIME_REFERENCES_STRICT;
 import static org.apache.velocity.runtime.RuntimeConstants.UBERSPECT_CLASSNAME;
 
 @Slf4j
 public class VelocityTemplateTransformer {
     private final VelocityEngine engine = new VelocityEngine();
+    private final VelocityEngine strictEngine = new VelocityEngine();
 
     public VelocityTemplateTransformer() {
         try {
-            engine.addProperty( "userdirective", XPathDirective.class.getName() );
-            engine.addProperty( "userdirective", FormatDateDirective.class.getName() );
-            engine.addProperty( UBERSPECT_CLASSNAME, Uberspector.class.getName() );
-            engine.setProperty( RESOURCE_LOADER, "classpath" );
-            engine.setProperty( "classpath.resource.loader.class", ClasspathResourceLoader.class.getName() );
-
+            configure( engine );
             engine.init();
+
+            configure( strictEngine );
+            strictEngine.setProperty( RUNTIME_REFERENCES_STRICT, "true" );
+            strictEngine.init();
         } catch( Exception e ) {
             throw new MailException( e );
         }
+    }
+
+    private static void configure( VelocityEngine engine ) {
+        engine.addProperty( "userdirective", XPathDirective.class.getName() );
+        engine.addProperty( "userdirective", FormatDateDirective.class.getName() );
+        engine.addProperty( UBERSPECT_CLASSNAME, Uberspector.class.getName() );
+        engine.setProperty( RESOURCE_LOADER, "classpath" );
+        engine.setProperty( "classpath.resource.loader.class", ClasspathResourceLoader.class.getName() );
     }
 
     public synchronized String transform( Template template ) {
@@ -60,12 +72,47 @@ public class VelocityTemplateTransformer {
             Map<String, Object> parameters = template.getParameters();
             for( String key : parameters.keySet() )
                 context.put( key, parameters.get( key ) );
+            if( template.escape ) {
+                EventCartridge eventCartridge = new EventCartridge();
+                eventCartridge.addEventHandler( new EscapeReferenceInsertion() );
+                eventCartridge.attachToContext( context );
+            }
             StringWriter writer = new StringWriter();
-            engine.evaluate( context, writer, "mail", template.getContent() );
+            ( template.strict ? strictEngine : engine ).evaluate( context, writer, "mail", template.getContent() );
             writer.close();
             return writer.toString();
         } catch( Exception e ) {
             throw new MailException( e );
+        }
+    }
+
+    static String escapeXml( String value ) {
+        StringBuilder sb = null;
+        for( int i = 0; i < value.length(); i++ ) {
+            char c = value.charAt( i );
+            String replacement = switch( c ) {
+                case '&' -> "&amp;";
+                case '<' -> "&lt;";
+                case '>' -> "&gt;";
+                case '"' -> "&quot;";
+                case '\'' -> "&#39;";
+                default -> null;
+            };
+            if( replacement != null ) {
+                if( sb == null ) {
+                    sb = new StringBuilder( value.length() + 16 );
+                    sb.append( value, 0, i );
+                }
+                sb.append( replacement );
+            } else if( sb != null ) sb.append( c );
+        }
+        return sb == null ? value : sb.toString();
+    }
+
+    private static class EscapeReferenceInsertion implements ReferenceInsertionEventHandler {
+        @Override
+        public Object referenceInsert( Context context, String reference, Object value ) {
+            return value == null ? null : escapeXml( String.valueOf( value ) );
         }
     }
 }

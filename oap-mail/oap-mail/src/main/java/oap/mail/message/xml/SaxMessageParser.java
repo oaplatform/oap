@@ -57,6 +57,7 @@ public class SaxMessageParser extends DefaultHandler {
     public void endElement( String uri, String localName, String qName ) {
         if( "subject".equals( qName ) ) message.subject = characters;
         if( "body".equals( qName ) ) message.body = characters;
+        if( "plain-text".equals( qName ) ) message.plainText = characters;
         if( "attachment".equals( qName ) ) {
             if( attachment.getFile() == null )
                 attachment.setContent( characters );

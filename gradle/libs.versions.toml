@@ -69,6 +69,7 @@ asm = "9.8"
 undertow = "2.4.4.Final"
 affinity = "3.23.3"
 javax-mail = "1.6.2"
+greenmail = "1.6.15"
 dnsjava = "3.6.4"
 jetty = "12.1.6"
 hivemq-mqtt-client = "1.3.14"
@@ -181,6 +182,7 @@ asm-analysis = { module = "org.ow2.asm:asm-analysis", version.ref = "asm" }
 undertow-core = { module = "io.undertow:undertow-core", version.ref = "undertow" }
 affinity = { module = "net.openhft:affinity", version.ref = "affinity" }
 javax-mail = { module = "com.sun.mail:javax.mail", version.ref = "javax-mail" }
+greenmail = { module = "com.icegreen:greenmail", version.ref = "greenmail" }
 dnsjava = { module = "dnsjava:dnsjava", version.ref = "dnsjava" }
 jetty-client = { module = "org.eclipse.jetty:jetty-client", version.ref = "jetty" }
 jetty-compression-gzip = { module = "org.eclipse.jetty.compression:jetty-compression-gzip", version.ref = "jetty" }

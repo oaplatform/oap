@@ -24,15 +24,31 @@
 package oap.mail;
 
 public class MailException extends RuntimeException {
+    /**
+     * {@code true} - retrying will not help (SMTP 5xx, invalid address, header injection).
+     */
+    public final boolean permanent;
+
     public MailException( String message ) {
+        this( message, false );
+    }
+
+    public MailException( String message, boolean permanent ) {
         super( message );
+        this.permanent = permanent;
     }
 
     public MailException( String message, Throwable cause ) {
+        this( message, cause, false );
+    }
+
+    public MailException( String message, Throwable cause, boolean permanent ) {
         super( message, cause );
+        this.permanent = permanent;
     }
 
     public MailException( Throwable cause ) {
         super( cause );
+        this.permanent = false;
     }
 }

@@ -29,6 +29,16 @@ public class MailQueuePersistenceFile extends MailQueuePersistenceMemory {
     }
 
     @Override
+    public void add( Message message ) {
+        if( addIfAbsent( message ) ) persist();
+    }
+
+    @Override
+    public void update( Message message ) {
+        persist();
+    }
+
+    @Override
     public Iterator<Message> iterator() {
         Iterator<Message> iterator = queue.iterator();
         return new Iterator<>() {

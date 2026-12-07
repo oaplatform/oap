@@ -44,24 +44,50 @@ public class MailQueue {
         this( null );
     }
 
+    /**
+     * Idempotent by {@link Message#id}.
+     */
     public void add( Message message ) {
-        log.trace( "adding {}", message );
+        log.trace( "adding {}", message.id );
         mailQueuePersistence.add( message );
     }
 
+    /**
+     * Messages whose {@link Message#nextAttempt} is in the future are skipped.
+     * {@code true} - remove; {@code false} - keep unless older than {@link #brokenMessageTTL}.
+     */
     public void processing( Predicate<Message> processor ) {
-        DateTime ttl = DateTime.now().minus( brokenMessageTTL );
+        process( message -> {
+            if( processor.test( message ) ) return Decision.REMOVE;
+            if( isExpired( message ) ) {
+                log.debug( "removing expired message: {}", message.id );
+                return Decision.REMOVE;
+            }
+            return Decision.KEEP;
+        } );
+    }
+
+    /**
+     * Messages whose {@link Message#nextAttempt} is in the future are skipped. For every other message the
+     * decision is applied (remove, or update the persisted retry state), then {@link Decision#after} runs.
+     */
+    public void process( Processor processor ) {
+        DateTime now = Dates.nowUtc();
         Iterator<Message> iterator = mailQueuePersistence.iterator();
         while( iterator.hasNext() ) {
             Message message = iterator.next();
+            if( message.nextAttempt != null && message.nextAttempt.isAfter( now ) ) continue;
 
-            if( processor.test( message ) ) {
-                iterator.remove();
-            } else if( message.created.isBefore( ttl ) ) {
-                log.debug( "removing expired message: {}", message );
-                iterator.remove();
-            }
+            Decision decision = processor.process( message );
+            if( decision.remove() ) iterator.remove();
+            else if( decision.update() ) mailQueuePersistence.update( message );
+
+            if( decision.after() != null ) decision.after().run();
         }
+    }
+
+    public boolean isExpired( Message message ) {
+        return message.created.isBefore( Dates.nowUtc().minus( brokenMessageTTL ) );
     }
 
     public int size() {
@@ -70,5 +96,28 @@ public class MailQueue {
 
     public Iterable<? extends Message> messages() {
         return mailQueuePersistence;
+    }
+
+    @FunctionalInterface
+    public interface Processor {
+        Decision process( Message message );
+    }
+
+    /**
+     * @param remove remove the message from the queue
+     * @param update persist the changed message (retry state); ignored if {@code remove}
+     * @param after  runs after the queue has been changed, nullable
+     */
+    public record Decision( boolean remove, boolean update, Runnable after ) {
+        public static final Decision REMOVE = new Decision( true, false, null );
+        public static final Decision KEEP = new Decision( false, false, null );
+
+        public static Decision remove( Runnable after ) {
+            return new Decision( true, false, after );
+        }
+
+        public static Decision update( Runnable after ) {
+            return new Decision( false, true, after );
+        }
     }
 }
