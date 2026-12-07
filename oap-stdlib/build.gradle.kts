@@ -41,6 +41,7 @@ dependencies {
     api(libs.jackson.annotations)
     api(libs.jackson.databind)
     api(libs.jackson.dataformat.yaml)
+    api(libs.jackson.dataformat.toml)
     api(libs.jackson.datatype.joda)
     api(libs.jackson.module.afterburner)
     api(libs.jackson.dataformat.xml)

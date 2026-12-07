@@ -103,6 +103,8 @@ public final class Coercions {
             "json" );
         addFunction( Try.biMap( ( str, reflection ) -> Binder.yaml.unmarshal( reflection, str ) ),
             "yaml" );
+        addFunction( Try.biMap( ( str, reflection ) -> Binder.toml.unmarshal( reflection, str ) ),
+            "toml" );
 
         convertors.put( Object.class, value -> value );
 

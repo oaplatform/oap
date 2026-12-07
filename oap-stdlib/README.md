@@ -6,7 +6,7 @@ Core utility library for the OAP platform. Provides serialization, reflection, f
 
 | Package | Contents |
 |---|---|
-| `oap.json` | `Binder` — JSON/HOCON/YAML/XML/BSON serializer |
+| `oap.json` | `Binder` — JSON/HOCON/YAML/TOML/XML/BSON serializer |
 | `oap.reflect` | `Reflect`, `Reflection`, `TypeRef`, `Coercions` |
 | `oap.id` | `Identifier`, `StringIdentifier`, `IntIdentifier` |
 | `oap.io` | `Files`, `IoStreams`, `Resources`, `ContentReader`, `ContentWriter` |
@@ -30,9 +30,26 @@ Pre-configured Jackson `ObjectMapper` wrappers. All instances are thread-safe si
 | `Binder.hocon` | HOCON | Resolves `${?ENV_VAR}` and system properties |
 | `Binder.hoconWithoutSystemProperties` | HOCON | No system property substitution |
 | `Binder.yaml` | YAML | |
+| `Binder.toml` | TOML | The root must be an object (table); TOML has no `null` |
 | `Binder.xml` | XML | |
 | `Binder.xmlWithTyping` | XML | With type info |
 | `Binder.bson` | BSON | For MongoDB codecs |
+
+### Format by file extension
+
+`Binder.Format.of( path | url, withSystemProperties )` picks a binder by extension: `.json` → `JSON`, `.yaml`/`.yml` → `YAML`, `.toml` → `TOML`, anything else → `HOCON` (or `HOCON_WO_SYSTEM_PROPERTIES`). The `path(...)`, `url(...)` and `classpath(...)` coercions use it, so `classpath(/conf/db.toml)` is read as TOML; inline values can also be given as `toml(...)`, `yaml(...)`, `json(...)`, `hocon(...)`.
+
+```java
+DbConfig cfg = Binder.Format.of( "conf/db.toml", false ).binder.unmarshal( DbConfig.class, Path.of( "conf/db.toml" ) );
+
+DbConfig cfg2 = Binder.toml.unmarshal( DbConfig.class, """
+    host = "localhost"
+    port = 5432
+
+    [pool]
+    size = 10
+    """ );
+```
 
 ### Serialization
 
