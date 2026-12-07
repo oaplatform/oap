@@ -67,6 +67,8 @@ import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.cfg.MapperBuilder;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import tools.jackson.dataformat.toml.TomlFactory;
+import tools.jackson.dataformat.toml.TomlMapper;
 import tools.jackson.dataformat.xml.XmlFactory;
 import tools.jackson.dataformat.xml.XmlMapper;
 import tools.jackson.dataformat.xml.XmlWriteFeature;
@@ -103,6 +105,7 @@ public class Binder {
     public static final Binder xml;
     public static final Binder xmlWithTyping;
     public static final Binder yaml;
+    public static final Binder toml;
     private static final JacksonJodaDateFormat JACKSON_DATE_FORMAT = new JacksonJodaDateFormat( Dates.PARSER_FULL );
     private static final byte[] BEGIN_ARRAY = "[".getBytes();
     private static final byte[] END_ARRAY = "]".getBytes();
@@ -135,6 +138,11 @@ public class Binder {
             .enable( StreamReadFeature.USE_FAST_BIG_NUMBER_PARSER )
             .build();
 
+        TomlFactory tomlFactory = TomlFactory.builder()
+            .enable( StreamReadFeature.USE_FAST_DOUBLE_PARSER )
+            .enable( StreamReadFeature.USE_FAST_BIG_NUMBER_PARSER )
+            .build();
+
         json = new Binder( initialize( JsonMapper.builder( jsonFactory ), false, false, true ) );
         jsonWithTyping = new Binder( initialize( JsonMapper.builder( jsonFactory ), true, false, true ) );
         bson = new Binder( initialize( JsonMapper.builder( bsonFactory ), false, false, true ) );
@@ -145,6 +153,7 @@ public class Binder {
         hocon =
             new Binder( initialize( JsonMapper.builder( hoconFactoryWithSystemProperties ), false, false, true ) );
         yaml = new Binder( initialize( YAMLMapper.builder( yamlFactory ), false, false, true ) );
+        toml = new Binder( initialize( TomlMapper.builder( tomlFactory ), false, false, true ) );
     }
 
     private final ObjectMapper mapper;
@@ -695,7 +704,8 @@ public class Binder {
         JSON( Binder.json ),
         HOCON( Binder.hocon ),
         HOCON_WO_SYSTEM_PROPERTIES( Binder.hoconWithoutSystemProperties ),
-        YAML( Binder.yaml );
+        YAML( Binder.yaml ),
+        TOML( Binder.toml );
 
         public final Binder binder;
 
@@ -711,6 +721,7 @@ public class Binder {
         public static Format of( String path, boolean withSystemProperties ) {
             if( path.endsWith( "json" ) ) return JSON;
             else if( path.endsWith( "yaml" ) || path.endsWith( "yml" ) ) return YAML;
+            else if( path.endsWith( "toml" ) ) return TOML;
             return withSystemProperties ? HOCON : HOCON_WO_SYSTEM_PROPERTIES;
         }
     }
