@@ -28,6 +28,16 @@ configurations = [
         implementation = oap.json.ext.ExtDeserializerTest.TestExt
       }
       {
+        class = oap.json.ext.ExtDeserializerTest.CreatorBean
+        field = ext
+        implementation = oap.json.ext.ExtDeserializerTest.TestExt
+      }
+      {
+        class = oap.json.ext.ExtDeserializerTest.RecordBean
+        field = ext
+        implementation = oap.json.ext.ExtDeserializerTest.TestExt
+      }
+      {
         class = oap.json.ext.Npe
         field = ext
         implementation = oap.json.ext.NpeExt

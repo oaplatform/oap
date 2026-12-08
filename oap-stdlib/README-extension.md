@@ -148,6 +148,14 @@ BidRequestExt ext = (BidRequestExt) req.ext;
 System.out.println( ext.buyerUid );   // "user-42"
 ```
 
+The owner class used for the lookup is the runtime class of the bean being read; when it has no registration (or the bean does not exist yet), the class that declares the property is used. So `Ext` fields work in beans built through a `@JsonCreator` constructor or factory and in records:
+
+```java
+public record BidRequest( String id, Ext ext ) {}   // registered as class = com.example.BidRequest, field = ext
+```
+
+An `ext` object without a registered implementation is skipped and deserialized as `null`.
+
 When the field uses the abstract-interface pattern (`abstract = …`), the registered `ExtDeserializer` is also wired as a Jackson deserializer for the abstract type, so it works correctly even if the field is declared as the abstract class:
 
 ```java

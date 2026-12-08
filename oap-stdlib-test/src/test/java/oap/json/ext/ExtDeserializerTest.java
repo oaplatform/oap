@@ -24,6 +24,8 @@
 
 package oap.json.ext;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
 import oap.json.Binder;
@@ -57,6 +59,43 @@ public class ExtDeserializerTest {
         aaa.ext2 = Ext2.newExt( Bean.class, "ext2", new Class[] { String.class }, new Object[] { "aaa" } );
         assertThat( Binder.json.clone( aaa ).ext2 ).isEqualTo( new TestExt( "aaa" ) );
     }
+
+    @Test
+    public void extJsonCreator() {
+        CreatorBean bean = Binder.json.unmarshal( CreatorBean.class, "{\"id\":\"u1\",\"ext\":{\"value\":\"aaa\"}}" );
+
+        assertThat( bean.id ).isEqualTo( "u1" );
+        assertThat( bean.ext ).isEqualTo( new TestExt( "aaa" ) );
+    }
+
+    @Test
+    public void extRecord() {
+        RecordBean bean = Binder.json.unmarshal( RecordBean.class, "{\"ext\":{\"value\":\"aaa\"}}" );
+
+        assertThat( bean.ext() ).isEqualTo( new TestExt( "aaa" ) );
+    }
+
+    @Test
+    public void extNotRegistered() {
+        Bean bean = Binder.json.unmarshal( Bean.class, "{\"noext\":{\"value\":\"aaa\"},\"ext\":{\"value\":\"bbb\"}}" );
+
+        assertThat( bean.noext ).isNull();
+        assertThat( bean.ext ).isEqualTo( TestExt.newExt( "bbb" ) );
+    }
+
+    @ToString
+    public static class CreatorBean {
+        public final String id;
+        public final Ext ext;
+
+        @JsonCreator
+        public CreatorBean( @JsonProperty( "id" ) String id, @JsonProperty( "ext" ) Ext ext ) {
+            this.id = id;
+            this.ext = ext;
+        }
+    }
+
+    public record RecordBean( Ext ext ) {}
 
     @EqualsAndHashCode
     @ToString
