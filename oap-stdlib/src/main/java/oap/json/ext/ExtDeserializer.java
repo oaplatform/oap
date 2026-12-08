@@ -33,7 +33,9 @@ import oap.json.ext.ExtDeserializer.Configuration.ClassConfiguration;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.TokenStreamContext;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.BeanProperty;
 import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.std.StdDeserializer;
 
@@ -46,12 +48,28 @@ import java.util.Map;
 public class ExtDeserializer extends StdDeserializer<Ext> {
     private static volatile HashMap<String, ClassConfiguration> extmap;
 
+    /**
+     * Owner class and field of the deserialized property, set by {@link #createContextual}.
+     * The owner comes from the property, not from the parsed bean: a bean built through a
+     * {@code @JsonCreator} (or a record) does not exist while its properties are read.
+     */
+    private final Class<?> owner;
+    private final String field;
+    private final Class<?> implementation;
+
     protected ExtDeserializer() {
         this( Ext.class );
     }
 
     public ExtDeserializer( Class clazz ) {
+        this( clazz, null, null );
+    }
+
+    private ExtDeserializer( Class<?> clazz, Class<?> owner, String field ) {
         super( clazz );
+        this.owner = owner;
+        this.field = field;
+        this.implementation = owner != null ? extensionOf( owner, field ) : null;
     }
 
     private static void init() {
@@ -105,18 +123,30 @@ public class ExtDeserializer extends StdDeserializer<Ext> {
     }
 
     @Override
+    public ValueDeserializer<?> createContextual( DeserializationContext ctxt, BeanProperty property ) {
+        if( property == null || property.getMember() == null ) return this;
+
+        return new ExtDeserializer( handledType(), property.getMember().getDeclaringClass(), property.getName() );
+    }
+
+    @Override
     public Ext deserialize( JsonParser jsonParser, DeserializationContext ctxt ) {
-        TokenStreamContext parsingContext = jsonParser.streamReadContext();
-        TokenStreamContext contextParent = parsingContext.getParent();
-        String field = contextParent.currentName();
-        Class<?> clazz = contextParent.currentValue().getClass();
-        Class<?> implementation = extensionOf( clazz, field );
-        if( implementation == null ) {
-            log.trace( "extension class lookup failed for {}#{}", clazz, field );
+        TokenStreamContext contextParent = jsonParser.streamReadContext().getParent();
+        Object currentValue = contextParent != null ? contextParent.currentValue() : null;
+
+        Class<?> impl = currentValue != null ? extensionOf( currentValue.getClass(), contextParent.currentName() ) : null;
+        if( impl == null ) impl = implementation;
+
+        if( impl == null ) {
+            log.trace( "extension class lookup failed for {}#{} (property {}#{})",
+                currentValue != null ? currentValue.getClass() : null,
+                contextParent != null ? contextParent.currentName() : null,
+                owner, field );
+            jsonParser.skipChildren();
             return null;
         }
 
-        return ( Ext ) jsonParser.readValueAs( implementation );
+        return ( Ext ) jsonParser.readValueAs( impl );
     }
 
     @ToString
