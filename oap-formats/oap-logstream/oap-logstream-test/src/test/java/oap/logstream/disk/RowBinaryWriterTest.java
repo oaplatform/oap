@@ -197,6 +197,48 @@ public class RowBinaryWriterTest extends Fixtures {
         assertThat( read._1 ).contains( List.of( "row2" ) );
     }
 
+    /**
+     * LOG_CREATE_SEC / LOG_CREATE_MS are the time the file is created: a later write to the same bucket goes to the same file,
+     * the next bucket goes to a new file with its own creation time
+     */
+    @Test
+    public void testCreateTimeInFileName() throws IOException {
+        Dates.setTimeFixed( 2022, 3, 8, 21, 11, 7 );
+        long created1 = Dates.nowUtc().getMillis();
+
+        String[] headers = new String[] { "COL1" };
+        byte[][] types = new byte[][] { new byte[] { Types.STRING.id } };
+        LogId logId = new LogId( "log", Map.of( "p", "1" ), headers, types );
+        Path logs = testDirectoryFixture.testPath( "logs" );
+
+        byte[] content1 = Compression.gzip( RowBinaryUtils.lines( List.of( List.of( "row1" ) ) ) );
+        byte[] content2 = Compression.gzip( RowBinaryUtils.lines( List.of( List.of( "row2" ) ) ) );
+        byte[] content3 = Compression.gzip( RowBinaryUtils.lines( List.of( List.of( "row3" ) ) ) );
+
+        String filePattern = "{{ p }}-file-{{ INTERVAL }}-{{ LOG_VERSION }}-{{ LOG_CREATE_SEC }}-{{ LOG_CREATE_MS }}.rb.gz";
+
+        Path file1 = logs.resolve( "1-file-02-47b82ddc0-1-" + created1 / 1000 + "-" + created1 + ".rb.gz.rb.gz" );
+
+        try( RowBinaryWriter writer = new RowBinaryWriter( templateEngineFixture.templateEngine, logs, filePattern, logId, 1024, BPH_12, 20, "localhost", null ) ) {
+            assertThat( writer.write( CURRENT_PROTOCOL_VERSION, content1, 0, content1.length ) ).isEqualTo( file1.toString() );
+
+            // the same bucket: no rotation
+            Dates.setTimeFixed( 2022, 3, 8, 21, 13, 21 );
+            assertThat( writer.write( CURRENT_PROTOCOL_VERSION, content2, 0, content2.length ) ).isEqualTo( file1.toString() );
+
+            // the next bucket: a new file with the new creation time
+            Dates.setTimeFixed( 2022, 3, 8, 21, 15, 3 );
+            long created2 = Dates.nowUtc().getMillis();
+            Path file2 = logs.resolve( "1-file-03-47b82ddc0-1-" + created2 / 1000 + "-" + created2 + ".rb.gz.rb.gz" );
+
+            assertThat( writer.write( CURRENT_PROTOCOL_VERSION, content3, 0, content3.length ) ).isEqualTo( file2.toString() );
+            assertThat( new LogFile( file1 ).isCompleted() ).isTrue();
+        }
+
+        byte[] rb = Compression.ungzip( Files.readAllBytes( file1 ) );
+        assertThat( RowBinaryUtils.read( rb, 0, rb.length, null, null )._1 ).isEqualTo( List.of( List.of( "row1" ), List.of( "row2" ) ) );
+    }
+
     @DataProvider
     public Object[][] compressions() {
         return Arrays.stream( LogStreamCompression.values() ).map( c -> new Object[] { c } ).toArray( Object[][]::new );
