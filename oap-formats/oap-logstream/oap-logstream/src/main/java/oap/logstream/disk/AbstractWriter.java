@@ -60,6 +60,10 @@ public abstract class AbstractWriter implements Closeable {
      * shard index of the (LogId, codec) key; shard k &gt; 0 adds {@code -s<k>} before the codec extension
      */
     protected final int shard;
+    /**
+     * the file pattern uses LOG_CREATE_SEC / LOG_CREATE_MS: the file name is rendered again when the file is created
+     */
+    protected final boolean createTimeInPattern;
     protected final ReentrantLock lock = new ReentrantLock();
     protected LogFile logFile;
     protected String lastPattern;
@@ -80,6 +84,7 @@ public abstract class AbstractWriter implements Closeable {
         this.logFormat = logFormat;
         this.logDirectory = logDirectory;
         this.filePattern = filePattern;
+        this.createTimeInPattern = LogIdTemplate.usesCreateTime( filePattern );
         this.maxVersions = maxVersions;
         this.hostname = hostname;
         this.notification = notification;
@@ -101,8 +106,18 @@ public abstract class AbstractWriter implements Closeable {
     /**
      * @param shard k &gt; 0 adds {@code -s<k>} before the codec extension; 0 - no suffix
      */
-    @SneakyThrows
     static String currentPattern( TemplateEngine templateEngine, LogFormat logFormat, String filePattern, LogId logId, Timestamp timestamp, int version, DateTime time, String hostname, int shard ) {
+        return currentPattern( templateEngine, logFormat, filePattern, logId, timestamp, version, time, hostname, shard, LogIdTemplate.NO_CREATE_TIME );
+    }
+
+    /**
+     * @param shard            k &gt; 0 adds {@code -s<k>} before the codec extension; 0 - no suffix
+     * @param createTimeMillis LOG_CREATE_SEC / LOG_CREATE_MS: UTC epoch milliseconds when the file is created,
+     *                         {@link LogIdTemplate#NO_CREATE_TIME} - not a file creation (the rotation key)
+     */
+    @SneakyThrows
+    static String currentPattern( TemplateEngine templateEngine, LogFormat logFormat, String filePattern, LogId logId, Timestamp timestamp, int version, DateTime time, String hostname, int shard,
+                                  long createTimeMillis ) {
         String pattern = filePattern;
         if( pattern.startsWith( "/" ) ) pattern = pattern.substring( 1 );
 
@@ -118,7 +133,7 @@ public abstract class AbstractWriter implements Closeable {
         logIdTemplate
             .addVariable( "LOG_FORMAT", logFormat.extension )
             .addVariable( "LOG_FORMAT_" + logFormat.name(), logFormat.extension );
-        return logIdTemplate.render( templateEngine, pattern, time, timestamp, version, hostname );
+        return logIdTemplate.render( templateEngine, pattern, time, timestamp, version, hostname, createTimeMillis );
     }
 
     /**
@@ -185,8 +200,22 @@ public abstract class AbstractWriter implements Closeable {
         }
     }
 
+    /**
+     * the rotation key path: LOG_CREATE_SEC / LOG_CREATE_MS are rendered as {@link LogIdTemplate#NO_CREATE_TIME}
+     */
     protected Path filename() {
         return logDirectory.resolve( lastPattern );
+    }
+
+    /**
+     * the path of a file created now: LOG_CREATE_SEC / LOG_CREATE_MS are the current time
+     */
+    protected Path newFilename() {
+        if( !createTimeInPattern ) return filename();
+
+        long now = DateTimeUtils.currentTimeMillis();
+        return logDirectory.resolve( currentPattern( templateEngine, logFormat, filePattern, logId, timestamp, fileVersion,
+            new DateTime( now, DateTimeZone.UTC ), hostname, shard, now ) );
     }
 
     /**

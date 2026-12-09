@@ -65,6 +65,25 @@ public class AbstractWriterTest extends Fixtures {
     }
 
     @Test
+    public void testFileNameCreateTime() {
+        String[] h1Headers = new String[] { "h1" };
+        byte[][] strTypes = new byte[][] { new byte[] { Types.STRING.id } };
+
+        LogId lid1 = new LogId( "lt", Map.of( "PREFIX", "ln" ), h1Headers, strTypes );
+
+        Dates.setTimeFixed( 2023, 1, 23, 21, 6, 0 );
+        long now = Dates.nowUtc().getMillis();
+
+        String filePattern = "{{ PREFIX }}/{{ INTERVAL }}-{{ LOG_VERSION }}-{{ LOG_CREATE_SEC }}-{{ LOG_CREATE_MS }}";
+
+        assertThat( AbstractWriter.currentPattern( templateEngineFixture.templateEngine, LogFormat.TSV_GZ, filePattern, lid1, Timestamp.BPH_12, 1, Dates.nowUtc(), "localhost", 0, now + 1234 ) )
+            .isEqualTo( "ln/01-855943970-1-" + ( now / 1000 + 1 ) + "-" + ( now + 1234 ) + ".rb.gz" );
+
+        assertThat( AbstractWriter.currentPattern( templateEngineFixture.templateEngine, LogFormat.TSV_GZ, filePattern, lid1, Timestamp.BPH_12, 1, Dates.nowUtc(), "localhost" ) )
+            .isEqualTo( "ln/01-855943970-1-0-0.rb.gz" );
+    }
+
+    @Test
     public void testFileNameConditional() {
         String[] h1Headers = new String[] { "h1" };
         byte[][] strTypes = new byte[][] { new byte[] { Types.STRING.id } };

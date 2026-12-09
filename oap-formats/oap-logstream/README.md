@@ -152,6 +152,7 @@ Predefined variables:
 | `{{ INTERVAL }}`                                       | Zero-padded bucket index within the hour (required — must be present to detect bucket rotation) |
 | `{{ LOG_TIME_INTERVAL }}`                              | Bucket length in minutes (`60 / bucketsPerHour`) |
 | `{{ REGION }}`                                         | `REGION` environment variable |
+| `{{ LOG_CREATE_SEC }}`, `{{ LOG_CREATE_MS }}`          | UTC epoch seconds / milliseconds when the file was created (opened by the writer). Not part of rotation detection (rendered as `0` there), so it never rotates a file and cannot replace `{{ INTERVAL }}` / `{{ MINUTE }}` |
 | `{{ LOG_FORMAT }}`, `{{ LOG_FORMAT_<NAME> }}`          | Extension text for the writer's `LogFormat` (`TSV_GZ`, `TSV_ZSTD`, `ROW_BINARY_GZ`, `PARQUET`) — informational only; it does not change which writer implementation is used |
 | any key from the `properties` map                     | Custom metadata passed to `TemplateLogger.log()` / `backend.log()` is also available as a token |
 

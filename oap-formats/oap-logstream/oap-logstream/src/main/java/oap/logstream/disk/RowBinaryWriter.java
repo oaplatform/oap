@@ -192,7 +192,7 @@ public class RowBinaryWriter extends AbstractWriter {
      */
     private Path openNewFile() {
         while( true ) {
-            Path filename = filename();
+            Path filename = newFilename();
             LogFile checkLogFile = newLogFile( filename );
             if( !checkLogFile.exists() ) {
                 log.debug( "[{}] open new file v{}", filename, fileVersion );
