@@ -186,6 +186,8 @@ Attachments can reference:
 - HTTP URLs
 
 HTML messages support CID-referenced inline images via `Attachment` with a `contentId`.
+A part with a `contentId` is sent with `Content-Disposition: inline`, any other attachment with `Content-Disposition: attachment`;
+the attachment `name`, if set, is added to the disposition as `filename`.
 
 ---
 

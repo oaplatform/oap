@@ -39,6 +39,7 @@ import javax.activation.MailcapCommandMap;
 import javax.mail.Address;
 import javax.mail.Authenticator;
 import javax.mail.MessagingException;
+import javax.mail.Part;
 import javax.mail.SendFailedException;
 import javax.mail.Session;
 import javax.mail.internet.AddressException;
@@ -221,6 +222,8 @@ public class SmtpTransport implements oap.mail.Transport {
                         cid = "<" + cid + ">";
                     part.setHeader( "Content-ID", cid );
                 }
+                part.setDisposition( attachment.getContentId() != null ? Part.INLINE : Part.ATTACHMENT );
+                if( attachment.getName() != null ) part.setFileName( attachment.getName() );
                 multipart.addBodyPart( part );
             } catch( MalformedURLException e ) {
                 log.warn( "message {}: unable to attach file to email from URL {}", message.id, attachment.getFile(), e );

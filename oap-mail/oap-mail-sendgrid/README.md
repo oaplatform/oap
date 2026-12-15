@@ -10,7 +10,7 @@ Depends on: `oap-mail`
 SendGridTransport transport = new SendGridTransport( "SG.your-api-key" );
 ```
 
-One API call is made per recipient in `message.to`. `message.body` is sent as `text/html` regardless of `message.contentType`. Attachments are forwarded as-is.
+One API call is made per recipient in `message.to`. `message.body` is sent as `text/html` regardless of `message.contentType`. Attachments are forwarded as-is (`content` must already be base64): one with a `contentId` gets `disposition: inline`, any other `disposition: attachment`; `filename` is the attachment `name`, or `file` if there is no name.
 
 Kernel service name: `oap-mail-sendgrid-transport`.
 

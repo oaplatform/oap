@@ -109,6 +109,29 @@ public class SmtpTransportTest {
         assertAlternative( ( Multipart ) outer.getBodyPart( 0 ).getContent() );
         assertThat( outer.getBodyPart( 1 ).isMimeType( "text/plain" ) ).isTrue();
         assertThat( ( ( String ) outer.getBodyPart( 1 ).getContent() ).trim() ).isEqualTo( "attached" );
+        assertThat( outer.getBodyPart( 1 ).getDisposition() ).isEqualTo( Part.ATTACHMENT );
+        assertThat( outer.getBodyPart( 1 ).getFileName() ).isEqualTo( "a.txt" );
+        assertThat( outer.getBodyPart( 1 ).getContentType() ).contains( "charset" );
+    }
+
+    @Test
+    public void inlineCidImage() throws Exception {
+        Message message = message();
+        message.contentType = "text/html";
+        message.body = "<p><img src=\"cid:logo\"/></p>";
+        message.attachments.add( new Attachment( "image/jpeg", null, "logo", "classpath:///tux.jpeg", "firebid-logo.png" ) );
+
+        transport( port ).deliver( message );
+
+        MimeMessage received = single();
+        assertThat( received.isMimeType( "multipart/related" ) ).isTrue();
+        Multipart outer = ( Multipart ) received.getContent();
+        assertThat( outer.getCount() ).isEqualTo( 2 );
+        Part image = outer.getBodyPart( 1 );
+        assertThat( image.isMimeType( "image/jpeg" ) ).isTrue();
+        assertThat( image.getHeader( "Content-ID" ) ).containsExactly( "<logo>" );
+        assertThat( image.getDisposition() ).isEqualTo( Part.INLINE );
+        assertThat( image.getFileName() ).isEqualTo( "firebid-logo.png" );
     }
 
     @Test
