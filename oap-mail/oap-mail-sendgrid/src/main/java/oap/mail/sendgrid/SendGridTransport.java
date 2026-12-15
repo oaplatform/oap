@@ -83,8 +83,8 @@ public class SendGridTransport implements Transport {
             var fields = new LinkedHashMap<String, Object>();
             fields.put( "content", attachment.getContent() );
             fields.put( "content_id", attachment.getContentId() );
-            fields.put( "disposition", Part.ATTACHMENT );
-            fields.put( "filename", attachment.getFile() );
+            fields.put( "disposition", attachment.getContentId() != null ? Part.INLINE : Part.ATTACHMENT );
+            fields.put( "filename", attachment.getName() != null ? attachment.getName() : attachment.getFile() );
             fields.put( "type", attachment.getContentType() );
             fields.values().removeIf( value -> value == null || "".equals( value ) );
             return fields;

@@ -22,9 +22,22 @@ public class SendGridTransportTest {
             {"from":{"email":"from@example.org"},"subject":"Subject",
              "personalizations":[{"to":[{"email":"to@example.org"}]}],
              "content":[{"type":"text/html","value":"<b>HTML</b>"}],
-             "attachments":[{"content":"aGVsbG8=","content_id":"cid","disposition":"attachment",
-                             "filename":"test.txt","type":"text/plain"}]}
+             "attachments":[{"content":"aGVsbG8=","content_id":"cid","disposition":"inline",
+                             "filename":"Test","type":"text/plain"}]}
             """ ) );
+    }
+
+    @Test
+    public void attachmentWithoutContentIdIsAttachment() {
+        var message = new Message( "Subject", "Body", List.of(
+            new Attachment( "text/plain", "aGVsbG8=", null, null, "a.txt" ),
+            new Attachment( "text/plain", "aGVsbG8=", null, "test.txt", null ) ) );
+        message.from = new MailAddress( "from@example.org" );
+        var tree = Binder.json.getMapper().valueToTree( SendGridTransport.payload( message, new MailAddress( "to@example.org" ) ) );
+        assertThat( tree.get( "attachments" ).get( 0 ).get( "disposition" ).asString() ).isEqualTo( "attachment" );
+        assertThat( tree.get( "attachments" ).get( 0 ).get( "filename" ).asString() ).isEqualTo( "a.txt" );
+        assertThat( tree.get( "attachments" ).get( 1 ).get( "disposition" ).asString() ).isEqualTo( "attachment" );
+        assertThat( tree.get( "attachments" ).get( 1 ).get( "filename" ).asString() ).isEqualTo( "test.txt" );
     }
 
     @Test
