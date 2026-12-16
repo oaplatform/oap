@@ -32,6 +32,7 @@ import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import io.undertow.Undertow;
 import io.undertow.UndertowOptions;
+import io.undertow.protocols.ssl.UndertowXnioSsl;
 import io.undertow.server.ConnectorStatistics;
 import io.undertow.server.OpenListener;
 import io.undertow.server.handlers.BlockingHandler;
@@ -56,12 +57,15 @@ import org.xnio.StreamConnection;
 import org.xnio.XnioWorker;
 import org.xnio.channels.AcceptingChannel;
 import org.xnio.ssl.JsseSslUtils;
+import org.xnio.ssl.SslConnection;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSessionContext;
 import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -94,6 +98,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
 
 @Slf4j
@@ -126,6 +131,20 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      * Connections accepted between the listener start and the counter installation ( server startup ) are not counted.
      */
     public static final String NIO_CONNECTIONS_OPENED = "nio_connections_opened";
+    /**
+     * counter of completed TLS handshakes ( full or resumed ), once per connection ( prometheus: nio_ssl_connections_total ).
+     * Tags: port, protocol ( TLSv1.3 ), cipher ( TLS_AES_128_GCM_SHA256 ), group - the key exchange named group
+     * ( x25519, secp256r1, X25519MLKEM768, unknown: 0x.... ; none: no key exchange - TLSv1.2 session resumption, TLSv1.3 psk_ke, DHE ),
+     * cert - the server certificate key algorithm ( RSA, EC, none ),
+     * resumed - true / false: a session resumption ( TLSv1.3 pre_shared_key, TLSv1.2 abbreviated handshake ), see {@link #sslSessionTimeout}.
+     * Failed handshakes are not counted. Connections accepted before the counter installation ( server startup ) are not counted.
+     */
+    public static final String NIO_SSL_CONNECTIONS = "nio_ssl_connections";
+    static final String NONE = "none";
+    /**
+     * the JDK sends no session tickets for a longer session timeout ( NewSessionTicket.MAX_TICKET_LIFETIME )
+     */
+    static final int MAX_SSL_SESSION_TIMEOUT = 604800;
 
     public final DefaultPort defaultPort;
     public final LinkedHashMap<String, Integer> defaultPorts = new LinkedHashMap<>();
@@ -192,6 +211,18 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      * Runtime change: {@link #setSslNamedGroups(List)}, new connections only
      */
     public volatile List<String> sslNamedGroups = List.of( "x25519", "secp256r1", "secp384r1", "secp521r1" );
+    /**
+     * https only: seconds, 1..604800 ( 7 days ). The session ticket lifetime ( TLSv1.2 / TLSv1.3 resumption ) and the server session cache timeout.
+     * xnio sets 0 unless configured: the tickets go with lifetime 0, the clients discard them ( RFC 8446 ), no resumption.
+     * Over 7 days the JDK sends no tickets.
+     * Runtime change: {@link #setSslSessionTimeout(int)}, applied to the current SSLContext
+     */
+    public volatile int sslSessionTimeout = 86400;
+    /**
+     * https only: the server session cache size ( clients without session tickets ), 0 = unlimited.
+     * Runtime change: {@link #setSslSessionCacheSize(int)}, applied to the current SSLContext
+     */
+    public volatile int sslSessionCacheSize = 20480;
     public int workerThreads = -1; // default = Runtime.getRuntime().availableProcessors() * 8
     public long maxEntitySize = -1; // default = unlimited
     public int maxParameters = -1; // default = 1000
@@ -242,6 +273,10 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      */
     private byte[] keyStoreDigest;
     private final Object refreshCertificatesLock = new Object();
+    /**
+     * nio_ssl_connections counters: no Tags / registry lookup per connection
+     */
+    private final ConcurrentHashMap<SslConnectionType, Counter> sslConnections = new ConcurrentHashMap<>();
 
     public NioHttpServer( DefaultPort defaultPort ) {
         this.defaultPort = defaultPort;
@@ -344,6 +379,9 @@ public class NioHttpServer implements Closeable, AutoCloseable {
                 sslSettings = SslSettings.of( sslProtocols, sslCipherSuites, sslNamedGroups );
                 log.info( "tls: {}", sslSettings );
             }
+            checkSslSessionTimeout( sslSessionTimeout );
+            checkSslSessionCacheSize( sslSessionCacheSize );
+            log.info( "tls: sessionTimeout {}s, sessionCacheSize {}", sslSessionTimeout, sslSessionCacheSize );
         }
 
         pathHandler.computeIfAbsent( defaultPort.httpPort, p -> new PathHandler( pathHandlerCacheSize ) );
@@ -644,6 +682,52 @@ public class NioHttpServer implements Closeable, AutoCloseable {
         }
     }
 
+    /**
+     * runtime change: applied to the current SSLContext ( new tickets, the cached sessions expire by the new timeout )
+     */
+    public void setSslSessionTimeout( int sslSessionTimeout ) {
+        checkSslSessionTimeout( sslSessionTimeout );
+        synchronized( refreshCertificatesLock ) {
+            log.info( "sslSessionTimeout {} -> {}", this.sslSessionTimeout, sslSessionTimeout );
+            this.sslSessionTimeout = sslSessionTimeout;
+            forEachServerSessionContext( context -> context.setSessionTimeout( sslSessionTimeout ) );
+        }
+    }
+
+    /**
+     * runtime change: applied to the current SSLContext
+     */
+    public void setSslSessionCacheSize( int sslSessionCacheSize ) {
+        checkSslSessionCacheSize( sslSessionCacheSize );
+        synchronized( refreshCertificatesLock ) {
+            log.info( "sslSessionCacheSize {} -> {}", this.sslSessionCacheSize, sslSessionCacheSize );
+            this.sslSessionCacheSize = sslSessionCacheSize;
+            forEachServerSessionContext( context -> context.setSessionCacheSize( sslSessionCacheSize ) );
+        }
+    }
+
+    private static void checkSslSessionTimeout( int sslSessionTimeout ) {
+        Preconditions.checkArgument( sslSessionTimeout >= 1 && sslSessionTimeout <= MAX_SSL_SESSION_TIMEOUT,
+            "sslSessionTimeout must be 1..%s seconds ( 0: no session resumption, > 7 days: no session tickets ), but %s",
+            MAX_SSL_SESSION_TIMEOUT, sslSessionTimeout );
+    }
+
+    private static void checkSslSessionCacheSize( int sslSessionCacheSize ) {
+        Preconditions.checkArgument( sslSessionCacheSize >= 0, "sslSessionCacheSize must be >= 0, but %s", sslSessionCacheSize );
+    }
+
+    /**
+     * under refreshCertificatesLock
+     */
+    private void forEachServerSessionContext( Consumer<SSLSessionContext> action ) {
+        Undertow server = undertow;
+        if( server == null ) return;
+        for( Undertow.ListenerInfo listenerInfo : server.getListenerInfo() ) {
+            SSLContext sslContext = listenerInfo.getSslContext();
+            if( sslContext != null ) action.accept( sslContext.getServerSessionContext() );
+        }
+    }
+
     private static List<String> copyOf( List<String> values ) {
         return values != null ? List.copyOf( values ) : List.of();
     }
@@ -654,8 +738,14 @@ public class NioHttpServer implements Closeable, AutoCloseable {
 
     @SneakyThrows
     private SSLContext createSslContext() {
-        // "TLS": the protocol of the context limits the client side only, the server side is set by sslProtocols
-        SSLContext sslContext = JsseSslUtils.createSSLContext( keyManagers, null, new SecureRandom(), OptionMap.create( Options.SSL_PROTOCOL, "TLS" ) );
+        // "TLS": the protocol of the context limits the client side only, the server side is set by sslProtocols.
+        // xnio sets the server session timeout / cache size to 0 unless given
+        OptionMap options = OptionMap.builder()
+            .set( Options.SSL_PROTOCOL, "TLS" )
+            .set( Options.SSL_SERVER_SESSION_TIMEOUT, sslSessionTimeout )
+            .set( Options.SSL_SERVER_SESSION_CACHE_SIZE, sslSessionCacheSize )
+            .getMap();
+        SSLContext sslContext = JsseSslUtils.createSSLContext( keyManagers, null, new SecureRandom(), options );
         return TunedSslContext.wrap( sslContext, this::configureSslEngine );
     }
 
@@ -695,12 +785,16 @@ public class NioHttpServer implements Closeable, AutoCloseable {
             AcceptingChannel<StreamConnection> channel = listenerInfoField( listenerInfo, "channel", AcceptingChannel.class );
             OpenListener openListener = listenerInfoField( listenerInfo, "openListener", OpenListener.class );
             Counter opened = Metrics.counter( NIO_CONNECTIONS_OPENED, Tags.of( "port", sPort ) );
+            ChannelListener<SslConnection> handshakeListener = connection -> countSslConnection( sPort, connection );
 
             ChannelListener<AcceptingChannel<StreamConnection>> acceptListener = ch -> {
                 try {
                     StreamConnection connection = ch.accept();
                     if( connection != null ) {
                         opened.increment();
+                        if( connection instanceof SslConnection sslConnection ) {
+                            ( ( ChannelListener.Setter ) sslConnection.getHandshakeSetter() ).set( handshakeListener );
+                        }
                         ChannelListeners.invokeChannelListener( connection, openListener );
                     }
                 } catch( IOException e ) {
@@ -711,6 +805,38 @@ public class NioHttpServer implements Closeable, AutoCloseable {
             ( ( ChannelListener.Setter ) channel.getAcceptSetter() ).set( acceptListener );
         }
     }
+
+    /**
+     * Undertow handshake listener ( io thread ). Once per connection: a TLSv1.3 KeyUpdate / renegotiation completes a handshake again
+     */
+    @SuppressWarnings( "unchecked" )
+    private void countSslConnection( String port, SslConnection connection ) {
+        ( ( ChannelListener.Setter<SslConnection> ) connection.getHandshakeSetter() ).set( null );
+
+        try {
+            SSLSession session = connection.getSslSession();
+            if( session == null ) return;
+
+            String group = null;
+            boolean resumed = false;
+            if( UndertowXnioSsl.getSslEngine( connection ) instanceof HandshakeSniffingSslEngine engine ) {
+                group = engine.namedGroup();
+                resumed = engine.resumed();
+            }
+            Certificate[] certificates = session.getLocalCertificates();
+            String cert = certificates != null && certificates.length > 0 ? certificates[0].getPublicKey().getAlgorithm() : NONE;
+
+            sslConnections
+                .computeIfAbsent( new SslConnectionType( port, session.getProtocol(), session.getCipherSuite(), group != null ? group : NONE, cert, resumed ),
+                    t -> Metrics.counter( NIO_SSL_CONNECTIONS, Tags.of( "port", t.port(), "protocol", t.protocol(), "cipher", t.cipher(),
+                        "group", t.group(), "cert", t.cert(), "resumed", String.valueOf( t.resumed() ) ) ) )
+                .increment();
+        } catch( RuntimeException e ) {
+            log.debug( "port {}: {} metric: {}", port, NIO_SSL_CONNECTIONS, e.toString() );
+        }
+    }
+
+    private record SslConnectionType( String port, String protocol, String cipher, String group, String cert, boolean resumed ) {}
 
     private static <T> T listenerInfoField( Undertow.ListenerInfo listenerInfo, String name, Class<T> type ) {
         try {

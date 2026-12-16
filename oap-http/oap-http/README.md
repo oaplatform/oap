@@ -63,6 +63,8 @@ services {
 | `sslHandshakeThreads` | `0.25` | TLS handshake pool size, relative to the CPU count (same rules as `ioThreads`). Runtime: `setSslHandshakeThreads` (resized in place) |
 | `sslHandshakeMinThreads` | `2` | Lower bound of the TLS handshake pool size. Runtime: `setSslHandshakeMinThreads` (resized in place) |
 | `sslHandshakeQueue` | `1024` | Pending TLS handshake tasks; overflow closes the new connection. Runtime: `setSslHandshakeQueue` (a new pool, the old one completes its queued tasks) |
+| `sslSessionTimeout` | `86400` | HTTPS only: seconds, `1`..`604800`. The session ticket lifetime (TLSv1.2 / TLSv1.3 resumption) and the server session cache timeout. Without it xnio sets `0`: the tickets go with lifetime 0, the clients discard them, no resumption (every reconnect is a full handshake). Over 7 days the JDK sends no tickets. Runtime: `setSslSessionTimeout` (applied to the current SSLContext) |
+| `sslSessionCacheSize` | `20480` | HTTPS only: the server session cache size (clients without session tickets), `0` — unlimited. Runtime: `setSslSessionCacheSize` |
 | `maxEntitySize` | `-1` (unlimited) | Maximum request body size in bytes |
 | `maxParameters` | `-1` (unlimited) | Maximum number of query/form parameters |
 | `maxHeaders` | `-1` (unlimited) | Maximum number of request headers |
@@ -76,6 +78,7 @@ services {
 | Metric | Type | Description |
 |---|---|---|
 | `nio_connections_opened{port}` | counter | Accepted TCP connections (Prometheus: `nio_connections_opened_total`). Counted at accept, before the TLS handshake and the first request, so connections without requests are included. Always enabled. Connections per second: `rate(nio_connections_opened_total[1m])` |
+| `nio_ssl_connections{port,protocol,cipher,group,cert,resumed}` | counter | HTTPS only: completed TLS handshakes (full or resumed), once per connection (Prometheus: `nio_ssl_connections_total`). `protocol` — `TLSv1.3` / `TLSv1.2`, `cipher` — the cipher suite, `group` — the key exchange named group (`x25519`, `secp256r1`, `X25519MLKEM768`, unknown — `0x....`, `none` — no key exchange: TLSv1.2 session resumption, TLSv1.3 psk_ke, DHE), read from the server's plaintext ServerHello / ServerKeyExchange (JSSE has no API for it), `cert` — the server certificate key algorithm (`RSA`, `EC`), `resumed` — `true` / `false`: a session resumption (TLSv1.3 `pre_shared_key`, TLSv1.2 abbreviated handshake), see `sslSessionTimeout`. Failed handshakes are not counted. Always enabled. Examples: `sum by (protocol, group) (rate(nio_ssl_connections_total[5m]))`, the resumption share: `sum by (protocol) (rate(nio_ssl_connections_total{resumed="true"}[5m])) / sum by (protocol) (rate(nio_ssl_connections_total[5m]))` |
 | `nio_connections{port,type="active"}` | gauge | Currently open connections (`statistics = true`) |
 
 ### Named ports
