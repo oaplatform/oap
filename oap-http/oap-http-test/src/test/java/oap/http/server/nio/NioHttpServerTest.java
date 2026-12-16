@@ -24,6 +24,8 @@
 
 package oap.http.server.nio;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
 import oap.http.Http;
 import oap.http.client.OapHttpClient;
@@ -600,6 +602,77 @@ public class NioHttpServerTest extends Fixtures {
         } finally {
             Files.deleteIfExists( keyStore );
         }
+    }
+
+    @Test
+    public void testSslConnections() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.start();
+
+            // a connection without a TLS handshake is not counted
+            try( Socket ignored = new Socket( "localhost", httpsPort ) ) {
+                assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_CONNECTIONS_OPENED, Tags.of( "port", String.valueOf( httpsPort ) ) )
+                    .isCounter().isEqualTo( 1 ) );
+            }
+            assertThat( sslConnections( httpsPort ) ).isEqualTo( 0 );
+
+            // TLSv1.3: ServerHello key_share
+            tlsHandshake( httpsPort, null, null, null );
+            assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+
+            // TLSv1.2: ServerKeyExchange named_curve
+            tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, new String[] { "secp384r1" } );
+            assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
+                sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "secp384r1", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+
+            // HelloRetryRequest: the client key share ( x25519 ) is not enabled on the server
+            httpServer.setSslNamedGroups( List.of( "secp384r1" ) );
+            tlsHandshake( httpsPort, TLS13, null, new String[] { "x25519", "secp384r1" } );
+            assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "secp384r1", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+
+            // the post-quantum hybrid
+            httpServer.setSslNamedGroups( List.of( "X25519MLKEM768", "x25519" ) );
+            tlsHandshake( httpsPort, TLS13, null, new String[] { "X25519MLKEM768" } );
+            assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "X25519MLKEM768", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+
+            assertThat( sslConnections( httpsPort ) ).isEqualTo( 4 );
+        }
+    }
+
+    @Test
+    public void testSslConnectionsEcCertificate() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = new NioHttpServer( new NioHttpServer.DefaultPort( httpPort, httpsPort,
+            Resources.urlOrThrow( getClass(), "/oap/http/test_https_dual.jks" ), "1234567" ) ) ) {
+            httpServer.start();
+
+            tlsHandshake( httpsPort, null, null, null );
+            tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, new String[] { "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" }, null );
+
+            assertEventually( 100, 100, () -> {
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "EC" ) )
+                    .isCounter().isEqualTo( 1 );
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
+                    sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "x25519", "RSA" ) ).isCounter().isEqualTo( 1 );
+            } );
+        }
+    }
+
+    private static Tags sslConnectionTags( int port, String protocol, String cipher, String group, String cert ) {
+        return Tags.of( "port", String.valueOf( port ), "protocol", protocol, "cipher", cipher, "group", group, "cert", cert );
+    }
+
+    private static double sslConnections( int port ) {
+        return Metrics.globalRegistry.find( NioHttpServer.NIO_SSL_CONNECTIONS ).tag( "port", String.valueOf( port ) )
+            .counters().stream().mapToDouble( Counter::count ).sum();
     }
 
     private static SSLContext httpsSslContext( NioHttpServer httpServer ) {

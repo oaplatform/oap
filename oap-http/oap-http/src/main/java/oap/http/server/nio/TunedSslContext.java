@@ -40,6 +40,7 @@ import java.util.function.Consumer;
  * An initialized SSLContext whose every new SSLEngine is passed to the configurator
  * ( protocols, cipher suites, named groups ). Undertow creates the engine per accepted connection
  * and leaves its parameters alone when the xnio SSL_ENABLED_* options are not set.
+ * The engine is wrapped into {@link GroupSniffingSslEngine} ( the negotiated named group for the nio_ssl_connections metric ).
  * The session contexts ( session cache, session ticket keys ) are the delegate's ones.
  */
 final class TunedSslContext {
@@ -78,14 +79,14 @@ final class TunedSslContext {
         protected SSLEngine engineCreateSSLEngine() {
             SSLEngine engine = delegate.createSSLEngine();
             configurator.accept( engine );
-            return engine;
+            return new GroupSniffingSslEngine( engine );
         }
 
         @Override
         protected SSLEngine engineCreateSSLEngine( String host, int port ) {
             SSLEngine engine = delegate.createSSLEngine( host, port );
             configurator.accept( engine );
-            return engine;
+            return new GroupSniffingSslEngine( engine );
         }
 
         @Override

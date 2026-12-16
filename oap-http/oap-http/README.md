@@ -76,6 +76,7 @@ services {
 | Metric | Type | Description |
 |---|---|---|
 | `nio_connections_opened{port}` | counter | Accepted TCP connections (Prometheus: `nio_connections_opened_total`). Counted at accept, before the TLS handshake and the first request, so connections without requests are included. Always enabled. Connections per second: `rate(nio_connections_opened_total[1m])` |
+| `nio_ssl_connections{port,protocol,cipher,group,cert}` | counter | HTTPS only: completed TLS handshakes (full or resumed), once per connection (Prometheus: `nio_ssl_connections_total`). `protocol` — `TLSv1.3` / `TLSv1.2`, `cipher` — the cipher suite, `group` — the key exchange named group (`x25519`, `secp256r1`, `X25519MLKEM768`, unknown — `0x....`, `none` — no key exchange: TLSv1.2 session resumption, TLSv1.3 psk_ke, DHE), read from the server's plaintext ServerHello / ServerKeyExchange (JSSE has no API for it), `cert` — the server certificate key algorithm (`RSA`, `EC`). Failed handshakes are not counted. Always enabled. Example: `sum by (protocol, group) (rate(nio_ssl_connections_total[5m]))` |
 | `nio_connections{port,type="active"}` | gauge | Currently open connections (`statistics = true`) |
 
 ### Named ports

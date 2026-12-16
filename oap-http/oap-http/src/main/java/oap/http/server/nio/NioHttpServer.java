@@ -32,6 +32,7 @@ import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import io.undertow.Undertow;
 import io.undertow.UndertowOptions;
+import io.undertow.protocols.ssl.UndertowXnioSsl;
 import io.undertow.server.ConnectorStatistics;
 import io.undertow.server.OpenListener;
 import io.undertow.server.handlers.BlockingHandler;
@@ -56,12 +57,14 @@ import org.xnio.StreamConnection;
 import org.xnio.XnioWorker;
 import org.xnio.channels.AcceptingChannel;
 import org.xnio.ssl.JsseSslUtils;
+import org.xnio.ssl.SslConnection;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
 import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -126,6 +129,15 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      * Connections accepted between the listener start and the counter installation ( server startup ) are not counted.
      */
     public static final String NIO_CONNECTIONS_OPENED = "nio_connections_opened";
+    /**
+     * counter of completed TLS handshakes ( full or resumed ), once per connection ( prometheus: nio_ssl_connections_total ).
+     * Tags: port, protocol ( TLSv1.3 ), cipher ( TLS_AES_128_GCM_SHA256 ), group - the key exchange named group
+     * ( x25519, secp256r1, X25519MLKEM768, unknown: 0x.... ; none: no key exchange - TLSv1.2 session resumption, TLSv1.3 psk_ke, DHE ),
+     * cert - the server certificate key algorithm ( RSA, EC, none ).
+     * Failed handshakes are not counted. Connections accepted before the counter installation ( server startup ) are not counted.
+     */
+    public static final String NIO_SSL_CONNECTIONS = "nio_ssl_connections";
+    static final String NONE = "none";
 
     public final DefaultPort defaultPort;
     public final LinkedHashMap<String, Integer> defaultPorts = new LinkedHashMap<>();
@@ -242,6 +254,10 @@ public class NioHttpServer implements Closeable, AutoCloseable {
      */
     private byte[] keyStoreDigest;
     private final Object refreshCertificatesLock = new Object();
+    /**
+     * nio_ssl_connections counters: no Tags / registry lookup per connection
+     */
+    private final ConcurrentHashMap<SslConnectionType, Counter> sslConnections = new ConcurrentHashMap<>();
 
     public NioHttpServer( DefaultPort defaultPort ) {
         this.defaultPort = defaultPort;
@@ -695,12 +711,16 @@ public class NioHttpServer implements Closeable, AutoCloseable {
             AcceptingChannel<StreamConnection> channel = listenerInfoField( listenerInfo, "channel", AcceptingChannel.class );
             OpenListener openListener = listenerInfoField( listenerInfo, "openListener", OpenListener.class );
             Counter opened = Metrics.counter( NIO_CONNECTIONS_OPENED, Tags.of( "port", sPort ) );
+            ChannelListener<SslConnection> handshakeListener = connection -> countSslConnection( sPort, connection );
 
             ChannelListener<AcceptingChannel<StreamConnection>> acceptListener = ch -> {
                 try {
                     StreamConnection connection = ch.accept();
                     if( connection != null ) {
                         opened.increment();
+                        if( connection instanceof SslConnection sslConnection ) {
+                            ( ( ChannelListener.Setter ) sslConnection.getHandshakeSetter() ).set( handshakeListener );
+                        }
                         ChannelListeners.invokeChannelListener( connection, openListener );
                     }
                 } catch( IOException e ) {
@@ -711,6 +731,33 @@ public class NioHttpServer implements Closeable, AutoCloseable {
             ( ( ChannelListener.Setter ) channel.getAcceptSetter() ).set( acceptListener );
         }
     }
+
+    /**
+     * Undertow handshake listener ( io thread ). Once per connection: a TLSv1.3 KeyUpdate / renegotiation completes a handshake again
+     */
+    @SuppressWarnings( "unchecked" )
+    private void countSslConnection( String port, SslConnection connection ) {
+        ( ( ChannelListener.Setter<SslConnection> ) connection.getHandshakeSetter() ).set( null );
+
+        try {
+            SSLSession session = connection.getSslSession();
+            if( session == null ) return;
+
+            String group = UndertowXnioSsl.getSslEngine( connection ) instanceof GroupSniffingSslEngine engine ? engine.namedGroup() : null;
+            Certificate[] certificates = session.getLocalCertificates();
+            String cert = certificates != null && certificates.length > 0 ? certificates[0].getPublicKey().getAlgorithm() : NONE;
+
+            sslConnections
+                .computeIfAbsent( new SslConnectionType( port, session.getProtocol(), session.getCipherSuite(), group != null ? group : NONE, cert ),
+                    t -> Metrics.counter( NIO_SSL_CONNECTIONS, Tags.of( "port", t.port(), "protocol", t.protocol(), "cipher", t.cipher(),
+                        "group", t.group(), "cert", t.cert() ) ) )
+                .increment();
+        } catch( RuntimeException e ) {
+            log.debug( "port {}: {} metric: {}", port, NIO_SSL_CONNECTIONS, e.toString() );
+        }
+    }
+
+    private record SslConnectionType( String port, String protocol, String cipher, String group, String cert ) {}
 
     private static <T> T listenerInfoField( Undertow.ListenerInfo listenerInfo, String name, Class<T> type ) {
         try {
