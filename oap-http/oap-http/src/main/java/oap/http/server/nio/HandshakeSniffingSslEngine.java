@@ -34,18 +34,19 @@ import java.util.List;
 import java.util.function.BiFunction;
 
 /**
- * A server SSLEngine that reads the negotiated key exchange named group from its own outgoing handshake records
- * ( {@link TlsHandshakeSniffer} ), everything else is delegated.
- * The sniffer is dropped as soon as the group is known or cannot be known: then wrap costs one field read.
- * SSLEngine is used by one thread at a time ( Undertow SslConduit ), {@link #namedGroup()} may be read by another one.
+ * A server SSLEngine that reads the negotiated key exchange named group and the session resumption from its own outgoing
+ * handshake records ( {@link TlsHandshakeSniffer} ), everything else is delegated.
+ * The sniffer is dropped as soon as the server's plaintext handshake part is over: then wrap costs one field read.
+ * SSLEngine is used by one thread at a time ( Undertow SslConduit ), {@link #namedGroup()} / {@link #resumed()} may be read by another one.
  */
-final class GroupSniffingSslEngine extends SSLEngine {
+final class HandshakeSniffingSslEngine extends SSLEngine {
     private final SSLEngine delegate;
     private TlsHandshakeSniffer sniffer = new TlsHandshakeSniffer();
     private volatile String namedGroup;
+    private volatile boolean resumed;
     private BiFunction<SSLEngine, List<String>, String> selector;
 
-    GroupSniffingSslEngine( SSLEngine delegate ) {
+    HandshakeSniffingSslEngine( SSLEngine delegate ) {
         super( delegate.getPeerHost(), delegate.getPeerPort() );
         this.delegate = delegate;
     }
@@ -56,6 +57,13 @@ final class GroupSniffingSslEngine extends SSLEngine {
      */
     String namedGroup() {
         return namedGroup;
+    }
+
+    /**
+     * the handshake resumed a session ( TLSv1.3 pre_shared_key, TLSv1.2 abbreviated handshake )
+     */
+    boolean resumed() {
+        return resumed;
     }
 
     @Override
@@ -75,6 +83,7 @@ final class GroupSniffingSslEngine extends SSLEngine {
         }
         if( s.isDone() ) {
             namedGroup = s.namedGroup();
+            resumed = s.resumed();
             sniffer = null;
         }
         return result;

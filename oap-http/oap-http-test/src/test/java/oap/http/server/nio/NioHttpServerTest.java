@@ -53,6 +53,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -622,24 +623,24 @@ public class NioHttpServerTest extends Fixtures {
             // TLSv1.3: ServerHello key_share
             tlsHandshake( httpsPort, null, null, null );
             assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
-                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "RSA", false ) ).isCounter().isEqualTo( 1 ) );
 
             // TLSv1.2: ServerKeyExchange named_curve
             tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, null, new String[] { "secp384r1" } );
             assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
-                sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "secp384r1", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+                sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "secp384r1", "RSA", false ) ).isCounter().isEqualTo( 1 ) );
 
             // HelloRetryRequest: the client key share ( x25519 ) is not enabled on the server
             httpServer.setSslNamedGroups( List.of( "secp384r1" ) );
             tlsHandshake( httpsPort, TLS13, null, new String[] { "x25519", "secp384r1" } );
             assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
-                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "secp384r1", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "secp384r1", "RSA", false ) ).isCounter().isEqualTo( 1 ) );
 
             // the post-quantum hybrid
             httpServer.setSslNamedGroups( List.of( "X25519MLKEM768", "x25519" ) );
             tlsHandshake( httpsPort, TLS13, null, new String[] { "X25519MLKEM768" } );
             assertEventually( 100, 100, () -> metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
-                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "X25519MLKEM768", "RSA" ) ).isCounter().isEqualTo( 1 ) );
+                sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "X25519MLKEM768", "RSA", false ) ).isCounter().isEqualTo( 1 ) );
 
             assertThat( sslConnections( httpsPort ) ).isEqualTo( 4 );
         }
@@ -658,16 +659,105 @@ public class NioHttpServerTest extends Fixtures {
             tlsHandshake( httpsPort, new String[] { "TLSv1.2" }, new String[] { "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" }, null );
 
             assertEventually( 100, 100, () -> {
-                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "EC" ) )
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "EC", false ) )
                     .isCounter().isEqualTo( 1 );
                 metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS,
-                    sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "x25519", "RSA" ) ).isCounter().isEqualTo( 1 );
+                    sslConnectionTags( httpsPort, "TLSv1.2", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "x25519", "RSA", false ) ).isCounter().isEqualTo( 1 );
             } );
         }
     }
 
-    private static Tags sslConnectionTags( int port, String protocol, String cipher, String group, String cert ) {
-        return Tags.of( "port", String.valueOf( port ), "protocol", protocol, "cipher", cipher, "group", group, "cert", cert );
+    /**
+     * xnio sets the server session timeout to 0 unless configured: the session tickets go with lifetime 0, the clients discard them
+     */
+    @Test
+    public void testSslSessionResumption() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            new TestHttpHandler( httpServer, "/test", "default-https" );
+            httpServer.start();
+
+            String cipher12 = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256";
+            SSLContext client12 = trustAllSslContext();
+            assertThat( tlsRequest( client12, httpsPort, "TLSv1.2" ) ).endsWith( "ok" );
+            assertThat( tlsRequest( client12, httpsPort, "TLSv1.2" ) ).endsWith( "ok" );
+            assertEventually( 100, 100, () -> {
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.2", cipher12, "x25519", "RSA", false ) )
+                    .isCounter().isEqualTo( 1 );
+                // the abbreviated handshake: no key exchange
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.2", cipher12, "none", "RSA", true ) )
+                    .isCounter().isEqualTo( 1 );
+            } );
+
+            // TLSv1.3: the ticket is a post-handshake message, the client reads it with the response
+            SSLContext client13 = trustAllSslContext();
+            assertThat( tlsRequest( client13, httpsPort, "TLSv1.3" ) ).endsWith( "ok" );
+            assertThat( tlsRequest( client13, httpsPort, "TLSv1.3" ) ).endsWith( "ok" );
+            assertEventually( 100, 100, () -> {
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "RSA", false ) )
+                    .isCounter().isEqualTo( 1 );
+                // psk_dhe_ke: the key exchange is still there
+                metrics.assertMetric( NioHttpServer.NIO_SSL_CONNECTIONS, sslConnectionTags( httpsPort, "TLSv1.3", "TLS_AES_128_GCM_SHA256", "x25519", "RSA", true ) )
+                    .isCounter().isEqualTo( 1 );
+            } );
+        }
+    }
+
+    @Test
+    public void testSslSessionTimeout() throws Exception {
+        int httpPort = Ports.getFreePort( getClass() );
+        int httpsPort = Ports.getFreePort( getClass() );
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.start();
+
+            assertThat( httpsSslContext( httpServer ).getServerSessionContext().getSessionTimeout() ).isEqualTo( 86400 );
+            assertThat( httpsSslContext( httpServer ).getServerSessionContext().getSessionCacheSize() ).isEqualTo( 20480 );
+
+            httpServer.setSslSessionTimeout( 3600 );
+            httpServer.setSslSessionCacheSize( 100 );
+            assertThat( httpsSslContext( httpServer ).getServerSessionContext().getSessionTimeout() ).isEqualTo( 3600 );
+            assertThat( httpsSslContext( httpServer ).getServerSessionContext().getSessionCacheSize() ).isEqualTo( 100 );
+
+            assertThatThrownBy( () -> httpServer.setSslSessionTimeout( 0 ) ).isInstanceOf( IllegalArgumentException.class );
+            assertThatThrownBy( () -> httpServer.setSslSessionTimeout( 604801 ) ).isInstanceOf( IllegalArgumentException.class );
+            assertThatThrownBy( () -> httpServer.setSslSessionCacheSize( -1 ) ).isInstanceOf( IllegalArgumentException.class );
+            assertThat( httpServer.sslSessionTimeout ).isEqualTo( 3600 );
+            assertThat( httpsSslContext( httpServer ).getServerSessionContext().getSessionTimeout() ).isEqualTo( 3600 );
+        }
+
+        try( NioHttpServer httpServer = httpsServer( httpPort, httpsPort ) ) {
+            httpServer.sslSessionTimeout = 0;
+            assertThatThrownBy( httpServer::start ).isInstanceOf( IllegalArgumentException.class );
+        }
+    }
+
+    private static Tags sslConnectionTags( int port, String protocol, String cipher, String group, String cert, boolean resumed ) {
+        return Tags.of( "port", String.valueOf( port ), "protocol", protocol, "cipher", cipher, "group", group, "cert", cert,
+            "resumed", String.valueOf( resumed ) );
+    }
+
+    private static SSLContext trustAllSslContext() throws Exception {
+        SSLContext sslContext = SSLContext.getInstance( "TLS" );
+        sslContext.init( null, new TrustManager[] { new TrustAllManager() }, null );
+        return sslContext;
+    }
+
+    /**
+     * GET /test over a new connection, the response is read to the end ( the TLSv1.3 NewSessionTicket is processed )
+     */
+    private static String tlsRequest( SSLContext sslContext, int port, String protocol ) throws Exception {
+        try( SSLSocket socket = ( SSLSocket ) sslContext.getSocketFactory().createSocket( "localhost", port ) ) {
+            socket.setSoTimeout( 10_000 );
+            SSLParameters parameters = socket.getSSLParameters();
+            parameters.setProtocols( new String[] { protocol } );
+            socket.setSSLParameters( parameters );
+            socket.getOutputStream().write( "GET /test HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".getBytes( StandardCharsets.US_ASCII ) );
+            socket.getOutputStream().flush();
+            return new String( socket.getInputStream().readAllBytes(), StandardCharsets.US_ASCII );
+        }
     }
 
     private static double sslConnections( int port ) {

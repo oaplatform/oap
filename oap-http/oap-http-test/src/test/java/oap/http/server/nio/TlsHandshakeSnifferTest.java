@@ -29,23 +29,74 @@ import org.testng.annotations.Test;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.HexFormat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TlsHandshakeSnifferTest {
     private static final int HANDSHAKE = 22;
     private static final int CHANGE_CIPHER_SPEC = 20;
+    private static final int APPLICATION_DATA = 23;
     private static final int X25519 = 0x001d;
     private static final int SECP384R1 = 0x0018;
+    private static final byte[] TLS13 = extension( 0x002b, bytes( 0x03, 0x04 ) );
+    private static final byte[] PRE_SHARED_KEY = extension( 0x0029, bytes( 0x00, 0x00 ) );
+    private static final byte[] HELLO_RETRY_REQUEST_RANDOM =
+        HexFormat.of().parseHex( "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c" );
 
     @Test
     public void testTls13KeyShare() {
         TlsHandshakeSniffer sniffer = new TlsHandshakeSniffer();
 
-        feed( sniffer, record( HANDSHAKE, serverHello( extension( 0x002b, bytes( 0x03, 0x04 ) ), keyShare( X25519 ) ) ) );
+        feed( sniffer, record( HANDSHAKE, serverHello( TLS13, keyShare( X25519 ) ) ) );
 
         assertThat( sniffer.isDone() ).isTrue();
         assertThat( sniffer.namedGroup() ).isEqualTo( "x25519" );
+        assertThat( sniffer.resumed() ).isFalse();
+    }
+
+    @Test
+    public void testTls13Resumption() {
+        // psk_dhe_ke
+        TlsHandshakeSniffer sniffer = new TlsHandshakeSniffer();
+        feed( sniffer, record( HANDSHAKE, serverHello( TLS13, keyShare( X25519 ), PRE_SHARED_KEY ) ) );
+        assertThat( sniffer.isDone() ).isTrue();
+        assertThat( sniffer.namedGroup() ).isEqualTo( "x25519" );
+        assertThat( sniffer.resumed() ).isTrue();
+
+        // psk_ke
+        TlsHandshakeSniffer pskOnly = new TlsHandshakeSniffer();
+        feed( pskOnly, record( HANDSHAKE, serverHello( PRE_SHARED_KEY, TLS13 ) ) );
+        assertThat( pskOnly.isDone() ).isTrue();
+        assertThat( pskOnly.namedGroup() ).isNull();
+        assertThat( pskOnly.resumed() ).isTrue();
+    }
+
+    @Test
+    public void testHelloRetryRequest() {
+        TlsHandshakeSniffer sniffer = new TlsHandshakeSniffer();
+
+        // HelloRetryRequest: selected_group only, then the compatibility CCS
+        feed( sniffer, concat( record( HANDSHAKE, helloRetryRequest( SECP384R1 ) ), record( CHANGE_CIPHER_SPEC, bytes( 1 ) ) ) );
+        assertThat( sniffer.isDone() ).isFalse();
+        assertThat( sniffer.namedGroup() ).isEqualTo( "secp384r1" );
+
+        feed( sniffer, concat( record( HANDSHAKE, serverHello( TLS13, keyShare( SECP384R1 ), PRE_SHARED_KEY ) ), record( APPLICATION_DATA, new byte[50] ) ) );
+        assertThat( sniffer.isDone() ).isTrue();
+        assertThat( sniffer.namedGroup() ).isEqualTo( "secp384r1" );
+        assertThat( sniffer.resumed() ).isTrue();
+    }
+
+    @Test
+    public void testTls12Resumption() {
+        // ServerHello, NewSessionTicket ( the ticket is renewed ), CCS, encrypted Finished
+        TlsHandshakeSniffer sniffer = new TlsHandshakeSniffer();
+        feed( sniffer, concat( record( HANDSHAKE, concat( serverHello( extension( 0x0023, new byte[0] ) ), handshake( 4, new byte[200] ) ) ),
+            record( CHANGE_CIPHER_SPEC, bytes( 1 ) ), record( HANDSHAKE, new byte[40] ) ) );
+
+        assertThat( sniffer.isDone() ).isTrue();
+        assertThat( sniffer.namedGroup() ).isNull();
+        assertThat( sniffer.resumed() ).isTrue();
     }
 
     @Test
@@ -73,6 +124,7 @@ public class TlsHandshakeSnifferTest {
 
         assertThat( sniffer.isDone() ).isTrue();
         assertThat( sniffer.namedGroup() ).isEqualTo( "secp384r1" );
+        assertThat( sniffer.resumed() ).isFalse();
     }
 
     @Test
@@ -93,6 +145,7 @@ public class TlsHandshakeSnifferTest {
 
         assertThat( sniffer.isDone() ).isTrue();
         assertThat( sniffer.namedGroup() ).isNull();
+        assertThat( sniffer.resumed() ).isTrue();
     }
 
     @Test
@@ -167,6 +220,11 @@ public class TlsHandshakeSnifferTest {
 
         byte[] all = concat( extensions );
         return handshake( 2, concat( head, u16( all.length ), all ) );
+    }
+
+    private static byte[] helloRetryRequest( int selectedGroup ) {
+        byte[] extensions = concat( TLS13, extension( 0x0033, u16( selectedGroup ) ) );
+        return handshake( 2, concat( bytes( 0x03, 0x03 ), HELLO_RETRY_REQUEST_RANDOM, bytes( 0 ), bytes( 0x13, 0x01, 0x00 ), u16( extensions.length ), extensions ) );
     }
 
     private static byte[] keyShare( int group ) {
