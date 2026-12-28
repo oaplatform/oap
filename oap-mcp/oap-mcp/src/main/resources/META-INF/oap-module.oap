@@ -5,6 +5,7 @@ services {
     implementation = oap.mcp.McpService
     parameters {
       tools = []
+      heartbeatInterval = 15s // how often an idle SSE stream is probed to detect a disconnected client
     }
     supervision.supervise = true
   }

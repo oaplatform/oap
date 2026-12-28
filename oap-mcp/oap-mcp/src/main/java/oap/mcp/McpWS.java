@@ -13,7 +13,6 @@ import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
 import oap.http.Http;
-import oap.util.Cuid;
 import oap.ws.Response;
 import oap.ws.WsMethod;
 import oap.ws.WsParam;
@@ -23,6 +22,7 @@ import oap.ws.sso.WsSecurity;
 import oap.ws.validate.ValidationErrors;
 import oap.ws.validate.WsValidate;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -49,24 +49,22 @@ public class McpWS extends AbstractSecureWS {
     @WsValidate( { "systemAdminRole" } )
     public Response sse( @WsParam( from = SESSION, description = "Authenticated user from the session." )
                          Optional<User> loggedUser ) {
-        String sessionId = Cuid.UNIQUE.next();
-
-        log.debug( "new sse sessionId {} loggedUser {}", sessionId, loggedUser.get().getEmail() );
-
-        McpService.McpSession session = mcpService.createSession( sessionId );
+        log.debug( "new sse loggedUser {}", loggedUser.get().getEmail() );
 
         Consumer<OutputStream> body = out -> {
+            McpService.McpSession session = mcpService.createSession();
             try {
-                String endpoint = "event: endpoint\ndata: /mcp/message?sessionId=" + sessionId + "\n\n";
+                String endpoint = "event: endpoint\ndata: /mcp/message?sessionId=" + session.id() + "\n\n";
                 out.write( endpoint.getBytes( StandardCharsets.UTF_8 ) );
                 out.flush();
 
                 log.debug( "init event {}", endpoint );
 
                 mcpService.drainSse( session, out );
-            } catch( Exception e ) {
-                log.error( "SSE write error for session {}", sessionId, e );
-                mcpService.closeSession( sessionId );
+            } catch( IOException e ) {
+                log.debug( "SSE client disconnected, session {}: {}", session.id(), e.getMessage() );
+            } finally {
+                mcpService.closeSession( session.id() );
             }
         };
 

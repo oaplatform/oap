@@ -9,6 +9,7 @@
 
 package oap.mcp;
 
+import com.google.common.base.Preconditions;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.TypeRef;
@@ -25,6 +26,7 @@ import oap.mcp.annotations.McpPrompt;
 import oap.mcp.annotations.McpPromptParam;
 import oap.mcp.annotations.McpTool;
 import oap.mcp.annotations.McpToolParam;
+import oap.util.Dates;
 import reactor.core.publisher.Mono;
 
 import java.io.Closeable;
@@ -42,6 +44,7 @@ import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static dev.khbd.interp4j.core.Interpolations.s;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -50,9 +53,18 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public class McpService implements McpServerTransportProvider, Closeable {
     public static final String MESSAGE_EVENT_TYPE = "message";
     static final String SSE_CLOSE = "__CLOSE__";
+    /**
+     * SSE comment, ignored by clients. No blank line after it: the MCP java client does not request the next line
+     * after a blank line without data, periodic blank lines would exhaust its demand.
+     */
+    private static final byte[] SSE_HEARTBEAT = ": ping\n".getBytes( UTF_8 );
     public final ArrayList<Object> tools = new ArrayList<>();
     public final String name;
     public final String version;
+    /**
+     * ms, how often an idle SSE stream is probed to detect a disconnected client
+     */
+    public volatile long heartbeatInterval = Dates.s( 15 );
     private final McpJsonMapper jsonMapper;
     private final ConcurrentHashMap<String, McpSession> sessions = new ConcurrentHashMap<>();
     private McpSyncServer server;
@@ -155,6 +167,8 @@ public class McpService implements McpServerTransportProvider, Closeable {
 
     @Start
     public void start() {
+        Preconditions.checkArgument( heartbeatInterval > 0, "heartbeatInterval must be > 0, but %s", heartbeatInterval );
+
         this.server = buildServer();
     }
 
@@ -170,18 +184,15 @@ public class McpService implements McpServerTransportProvider, Closeable {
 
     @Override
     public Mono<Void> closeGracefully() {
-        return Mono.fromRunnable( () -> {
-            sessions.values().forEach( s -> s.queue().offer( SSE_CLOSE ) );
-            sessions.clear();
-        } );
+        return Mono.fromRunnable( () -> sessions.keySet().forEach( this::closeSession ) );
     }
 
-    public McpSession createSession( String sessionId ) {
+    public McpSession createSession() {
         BlockingQueue<String> queue = new LinkedBlockingQueue<>();
         McpServerSession session = sessionFactory.create( new QueueBackedTransport( queue, jsonMapper ) );
         McpSession mcpSession = new McpSession( queue, session );
-        sessions.put( sessionId, mcpSession );
-        log.info( "MCP session created: {}", sessionId );
+        sessions.put( mcpSession.id(), mcpSession );
+        log.info( "MCP session created: {}", mcpSession.id() );
         return mcpSession;
     }
 
@@ -194,10 +205,20 @@ public class McpService implements McpServerTransportProvider, Closeable {
         mcpSession.session().handle( message ).block();
     }
 
+    /**
+     * Writes the session events to the client until the session is closed or the client is disconnected.
+     * A disconnected client is detected only by a failed write, so an idle stream is probed every {@link #heartbeatInterval}.
+     */
     public void drainSse( McpSession mcpSession, OutputStream out ) {
         try {
             while( true ) {
-                String event = mcpSession.queue().take();
+                String event = mcpSession.queue().poll( heartbeatInterval, TimeUnit.MILLISECONDS );
+
+                if( event == null ) {
+                    out.write( SSE_HEARTBEAT );
+                    out.flush();
+                    continue;
+                }
 
                 log.debug( "mcp event {}", event );
 
@@ -208,17 +229,23 @@ public class McpService implements McpServerTransportProvider, Closeable {
 
                 out.flush();
             }
+        } catch( InterruptedException e ) {
+            Thread.currentThread().interrupt();
+            log.debug( "MCP SSE stream interrupted for session {}", mcpSession.id() );
         } catch( Exception e ) {
-            log.debug( "MCP SSE stream ended for session {}: {}", mcpSession.session.getId(), e.getMessage() );
+            log.debug( "MCP SSE stream ended for session {}: {}", mcpSession.id(), e.getMessage() );
         } finally {
-            sessions.remove( mcpSession.session.getId() );
-            log.info( "MCP session closed: {}", mcpSession.session.getId() );
+            closeSession( mcpSession.id() );
         }
     }
 
     public void closeSession( String sessionId ) {
         McpSession mcpSession = sessions.remove( sessionId );
-        if( mcpSession != null ) mcpSession.queue().offer( SSE_CLOSE );
+        if( mcpSession != null ) {
+            // -> QueueBackedTransport#closeGracefully -> SSE_CLOSE
+            mcpSession.session().close();
+            log.info( "MCP session closed: {}", sessionId );
+        }
     }
 
     @Override
@@ -235,7 +262,11 @@ public class McpService implements McpServerTransportProvider, Closeable {
             .build();
     }
 
-    public record McpSession( BlockingQueue<String> queue, McpServerSession session ) {}
+    public record McpSession( BlockingQueue<String> queue, McpServerSession session ) {
+        public String id() {
+            return session.getId();
+        }
+    }
 
     private static class QueueBackedTransport implements McpServerTransport {
         private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger( QueueBackedTransport.class );
